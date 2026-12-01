@@ -356,9 +356,75 @@
         return '#';
       },
 
+      parseGoogleDrive(url) {
+        if (!url) return null;
+        const trimmed = String(url).trim();
+        if (!/drive\.google\.com|docs\.google\.com/i.test(trimmed)) return null;
+
+        // Deteksi Folder Google Drive
+        const folderMatch = trimmed.match(/\/folders\/([a-zA-Z0-9_-]+)/);
+        if (folderMatch) {
+          const id = folderMatch[1];
+          return {
+            id,
+            kind: 'folder',
+            label: 'Folder Google Drive',
+            directImageUrl: `https://lh3.googleusercontent.com/d/${id}`,
+            previewUrl: `https://drive.google.com/embeddedfolderview?id=${id}#grid`,
+            openUrl: `https://drive.google.com/drive/folders/${id}`
+          };
+        }
+
+        // Deteksi Google Docs / Sheets / Slides
+        const docMatch = trimmed.match(/docs\.google\.com\/(document|spreadsheets|presentation)\/d\/([a-zA-Z0-9_-]+)/);
+        if (docMatch) {
+          const docType = docMatch[1];
+          const id = docMatch[2];
+          const labelMap = {
+            document: 'Google Docs',
+            spreadsheets: 'Google Sheets',
+            presentation: 'Google Slides'
+          };
+          return {
+            id,
+            kind: docType,
+            label: labelMap[docType] || 'Google Workspace',
+            directImageUrl: `https://lh3.googleusercontent.com/d/${id}`,
+            previewUrl: `https://docs.google.com/${docType}/d/${id}/preview`,
+            openUrl: `https://docs.google.com/${docType}/d/${id}/view?usp=sharing`
+          };
+        }
+
+        // Deteksi File Google Drive umum (/file/d/ID, ?id=ID, /d/ID)
+        const fileMatch = trimmed.match(/\/file\/d\/([a-zA-Z0-9_-]+)/)
+          || trimmed.match(/[?&]id=([a-zA-Z0-9_-]+)/)
+          || trimmed.match(/\/d\/([a-zA-Z0-9_-]+)/);
+
+        if (fileMatch) {
+          const id = fileMatch[1];
+          return {
+            id,
+            kind: 'file',
+            label: 'File Google Drive',
+            directImageUrl: `https://lh3.googleusercontent.com/d/${id}`,
+            previewUrl: `https://drive.google.com/file/d/${id}/preview`,
+            openUrl: `https://drive.google.com/file/d/${id}/view?usp=sharing`
+          };
+        }
+
+        return null;
+      },
+
       sanitizeImageUrl(url) {
         if (!url) return 'https://placehold.co/800x400/102a43/38bdf8?text=Wawanphysics';
         const trimmed = String(url).trim();
+
+        // Konversi otomatis tautan gambar Google Drive menjadi URL gambar langsung
+        const gdrive = this.parseGoogleDrive(trimmed);
+        if (gdrive && gdrive.directImageUrl) {
+          return gdrive.directImageUrl;
+        }
+
         if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
           return trimmed;
         }
@@ -1450,6 +1516,43 @@
         lucide.createIcons();
       },
 
+      openDrivePreview(url, title = 'Pratinjau Google Drive') {
+        const gdrive = Security.parseGoogleDrive(url);
+        if (!gdrive) {
+          window.open(Security.sanitizeUrl(url), '_blank', 'noopener,noreferrer');
+          return;
+        }
+
+        this.openModal(title, `
+          <div class="space-y-3 text-xs">
+            <div class="flex flex-wrap items-center justify-between gap-2 p-3 rounded-xl bg-tech-500/10 border border-tech-500/25">
+              <div class="flex items-center gap-2 text-slate-700 dark:text-slate-200">
+                <i data-lucide="hard-drive" class="w-4 h-4 text-tech-500 shrink-0"></i>
+                <span><strong>${Security.escapeHTML(gdrive.label)}</strong> &bull; Pastikan akses berbagi diatur ke <em>"Siapa saja yang memiliki link"</em>.</span>
+              </div>
+              <a href="${Security.sanitizeUrl(gdrive.openUrl)}" target="_blank" rel="noopener noreferrer" class="px-3.5 py-1.5 rounded-lg bg-navy-900 dark:bg-tech-600 text-white font-bold shrink-0 inline-flex items-center gap-1">
+                Buka di Google Drive <i data-lucide="external-link" class="w-3.5 h-3.5"></i>
+              </a>
+            </div>
+            <div class="w-full h-[68vh] rounded-2xl overflow-hidden border border-slate-200 dark:border-navy-800 bg-slate-100 dark:bg-navy-950">
+              <iframe src="${Security.sanitizeUrl(gdrive.previewUrl)}" class="w-full h-full border-0" allow="autoplay; fullscreen" loading="lazy"></iframe>
+            </div>
+          </div>
+        `, 'max-w-5xl');
+      },
+
+      openSmartLink(url, title = 'Pratinjau Dokumen') {
+        if (!url || url === '#') {
+          this.toast('Tautan belum tersedia.', 'info');
+          return;
+        }
+        if (Security.parseGoogleDrive(url)) {
+          this.openDrivePreview(url, title);
+        } else {
+          window.open(Security.sanitizeUrl(url), '_blank', 'noopener,noreferrer');
+        }
+      },
+
       closeModal() {
         document.getElementById('generic-modal').classList.add('hidden');
       },
@@ -1917,6 +2020,26 @@
             const cap = imgMatch[2] || '';
             return `<figure class="my-4"><img src="${Security.sanitizeImageUrl(a.images[imgMatch[1]])}" class="w-full rounded-2xl max-h-80 object-cover" />${cap ? `<figcaption class="text-center text-xs text-slate-400 mt-1.5">${Security.escapeHTML(cap)}</figcaption>` : ''}</figure>`;
           }
+          // Otomatis mendeteksi tautan Google Drive yang ditempelkan di baris artikel
+          const driveMatch = trimmed.match(/^(https?:\/\/(?:drive|docs)\.google\.com\/[^\s]+)$/);
+          if (driveMatch) {
+            const gd = Security.parseGoogleDrive(driveMatch[1]);
+            if (gd) {
+              return `
+                <div class="my-4 rounded-2xl overflow-hidden border border-slate-200 dark:border-navy-700 bg-slate-50 dark:bg-navy-950/70">
+                  <div class="px-4 py-2.5 flex items-center justify-between gap-2 border-b border-slate-200 dark:border-navy-800 text-xs">
+                    <span class="font-bold text-tech-600 dark:text-tech-400 flex items-center gap-1.5">
+                      <i data-lucide="hard-drive" class="w-4 h-4"></i> Lampiran ${Security.escapeHTML(gd.label)}
+                    </span>
+                    <button type="button" onclick="UI.openDrivePreview('${Security.escapeHTML(driveMatch[1])}', '${Security.escapeHTML(a.title)}')" class="px-3 py-1 rounded-lg bg-navy-900 dark:bg-tech-600 text-white font-semibold">
+                      Layar Penuh
+                    </button>
+                  </div>
+                  <iframe src="${Security.sanitizeUrl(gd.previewUrl)}" class="w-full h-80 border-0" allow="autoplay; fullscreen" loading="lazy"></iframe>
+                </div>
+              `;
+            }
+          }
           return `<p class="text-sm text-slate-700 dark:text-slate-300 leading-relaxed mb-2">${Security.escapeHTML(trimmed)}</p>`;
         }).join('');
 
@@ -2160,7 +2283,10 @@
                     </div>
                     <div class="flex gap-2">
                       <button onclick="Pages.openPortfolioDetail('${Security.escapeHTML(p.id)}')" class="flex-1 py-2 rounded-xl bg-navy-900 dark:bg-tech-600 text-white text-xs font-semibold">Lihat Detail</button>
-                      <a href="${Security.sanitizeUrl(p.url)}" target="_blank" rel="noopener noreferrer" class="px-3 py-2 rounded-xl border border-slate-200 dark:border-navy-700 text-xs font-semibold hover:border-tech-500 flex items-center gap-1"><i data-lucide="external-link" class="w-3.5 h-3.5"></i> Buka</a>
+                      ${Security.parseGoogleDrive(p.url)
+                        ? `<button onclick="UI.openDrivePreview('${Security.escapeHTML(p.url)}', '${Security.escapeHTML(p.title)}')" class="px-3 py-2 rounded-xl border border-tech-500/40 bg-tech-500/10 text-tech-600 dark:text-tech-400 text-xs font-semibold hover:bg-tech-500/20 flex items-center gap-1"><i data-lucide="hard-drive" class="w-3.5 h-3.5"></i> Pratinjau Drive</button>`
+                        : `<a href="${Security.sanitizeUrl(p.url)}" target="_blank" rel="noopener noreferrer" class="px-3 py-2 rounded-xl border border-slate-200 dark:border-navy-700 text-xs font-semibold hover:border-tech-500 flex items-center gap-1"><i data-lucide="external-link" class="w-3.5 h-3.5"></i> Buka</a>`
+                      }
                     </div>
                   </div>
                 </div>
@@ -2173,6 +2299,7 @@
       openPortfolioDetail(id) {
         const p = Store.portfolio.find(x => x.id === id);
         if (!p) return;
+        const gd = Security.parseGoogleDrive(p.url);
         UI.openModal(p.title, `
           <div class="space-y-4">
             <img src="${Security.sanitizeImageUrl(p.thumb)}" alt="${Security.escapeHTML(p.title)}" class="w-full h-60 object-cover rounded-2xl" />
@@ -2182,8 +2309,19 @@
             </div>
             <p class="text-sm text-slate-700 dark:text-slate-300 leading-relaxed">${Security.escapeHTML(p.desc)}</p>
             <div class="flex flex-wrap gap-1.5">${(p.tech || []).map(t => `<span class="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-navy-800 text-xs font-mono">${Security.escapeHTML(t)}</span>`).join('')}</div>
-            <div class="pt-3 flex justify-end">
-              <a href="${Security.sanitizeUrl(p.url)}" target="_blank" rel="noopener noreferrer" class="px-5 py-2.5 rounded-xl bg-navy-900 dark:bg-tech-600 text-white text-xs font-bold">Buka / Unduh Proyek</a>
+            ${gd ? `
+              <div class="pt-2 space-y-2">
+                <div class="text-xs font-bold text-tech-600 dark:text-tech-400 flex items-center gap-1.5">
+                  <i data-lucide="hard-drive" class="w-4 h-4"></i> Pratinjau Langsung (${Security.escapeHTML(gd.label)})
+                </div>
+                <div class="w-full h-80 rounded-2xl overflow-hidden border border-slate-200 dark:border-navy-800 bg-slate-100 dark:bg-navy-950">
+                  <iframe src="${Security.sanitizeUrl(gd.previewUrl)}" class="w-full h-full border-0" allow="autoplay; fullscreen" loading="lazy"></iframe>
+                </div>
+              </div>
+            ` : ''}
+            <div class="pt-3 flex justify-end gap-2">
+              ${gd ? `<a href="${Security.sanitizeUrl(gd.openUrl)}" target="_blank" rel="noopener noreferrer" class="px-5 py-2.5 rounded-xl bg-navy-900 dark:bg-tech-600 text-white text-xs font-bold">Buka di Google Drive ↗</a>`
+                   : `<a href="${Security.sanitizeUrl(p.url)}" target="_blank" rel="noopener noreferrer" class="px-5 py-2.5 rounded-xl bg-navy-900 dark:bg-tech-600 text-white text-xs font-bold">Buka / Unduh Proyek</a>`}
             </div>
           </div>
         `);
@@ -2228,8 +2366,8 @@
                     </div>
                     <p class="text-[11px] text-slate-500 dark:text-slate-400 italic mb-4">"${Security.escapeHTML(pr.notes)}"</p>
                     <div class="flex gap-2 pt-3 border-t border-slate-200/80 dark:border-navy-800 text-xs font-semibold">
-                      <a href="${Security.sanitizeUrl(pr.demoUrl)}" target="_blank" rel="noopener noreferrer" class="flex-1 py-2 text-center rounded-xl bg-navy-900 dark:bg-tech-600 text-white">Demo</a>
-                      <a href="${Security.sanitizeUrl(pr.docUrl)}" target="_blank" rel="noopener noreferrer" class="flex-1 py-2 text-center rounded-xl border border-slate-200 dark:border-navy-700">Dokumentasi</a>
+                      <button type="button" onclick="UI.openSmartLink('${Security.escapeHTML(pr.demoUrl)}', 'Demo: ${Security.escapeHTML(pr.name)}')" class="flex-1 py-2 text-center rounded-xl bg-navy-900 dark:bg-tech-600 text-white">Demo</button>
+                      <button type="button" onclick="UI.openSmartLink('${Security.escapeHTML(pr.docUrl)}', 'Dokumentasi: ${Security.escapeHTML(pr.name)}')" class="flex-1 py-2 text-center rounded-xl border border-slate-200 dark:border-navy-700 hover:border-tech-500">Dokumentasi</button>
                     </div>
                   </div>
                 `).join('')}
@@ -2504,6 +2642,11 @@
       open(id) {
         const customTool = Store.toolsList.find(t => t.id === id);
         if (customTool && customTool.type !== 'builtin') {
+          const gdrive = Security.parseGoogleDrive(customTool.url);
+          if (gdrive && (customTool.type === 'link' || customTool.type === 'embed')) {
+            UI.openDrivePreview(customTool.url, customTool.name);
+            return;
+          }
           if (customTool.type === 'link' && customTool.url) {
             window.open(Security.sanitizeUrl(customTool.url), '_blank', 'noopener,noreferrer');
             return;
@@ -2531,7 +2674,7 @@
               </div>
               ${customTool.url && customTool.url !== '#' ? `
                 <div class="flex justify-end">
-                  <a href="${Security.sanitizeUrl(customTool.url)}" target="_blank" rel="noopener noreferrer" class="px-4 py-2 rounded-xl bg-navy-900 dark:bg-tech-600 text-white text-xs font-bold">Buka Tautan Terkait</a>
+                  <button type="button" onclick="UI.openSmartLink('${Security.escapeHTML(customTool.url)}', '${Security.escapeHTML(customTool.name)}')" class="px-4 py-2 rounded-xl bg-navy-900 dark:bg-tech-600 text-white text-xs font-bold">Buka Tautan Terkait</button>
                 </div>
               ` : ''}
             </div>
@@ -2807,9 +2950,14 @@
             </form>
             <div class="space-y-2">
               ${links.map(l => `
-                <div class="p-3 rounded-xl bg-slate-50 dark:bg-navy-950/70 flex items-center justify-between text-xs">
-                  <a href="${Security.sanitizeUrl(l.url)}" target="_blank" rel="noopener noreferrer" class="font-semibold text-tech-500 hover:underline">${Security.escapeHTML(l.title)}</a>
-                  <button onclick="Tools.delLink('${l.id}')" class="text-rose-500 font-bold">Hapus</button>
+                <div class="p-3 rounded-xl bg-slate-50 dark:bg-navy-950/70 flex items-center justify-between gap-2 text-xs">
+                  <div class="flex items-center gap-2 min-w-0">
+                    ${Security.parseGoogleDrive(l.url)
+                      ? `<button type="button" onclick="UI.openDrivePreview('${Security.escapeHTML(l.url)}', '${Security.escapeHTML(l.title)}')" class="font-semibold text-tech-500 hover:underline truncate flex items-center gap-1.5"><i data-lucide="hard-drive" class="w-3.5 h-3.5 shrink-0"></i><span>${Security.escapeHTML(l.title)}</span></button>`
+                      : `<a href="${Security.sanitizeUrl(l.url)}" target="_blank" rel="noopener noreferrer" class="font-semibold text-tech-500 hover:underline truncate">${Security.escapeHTML(l.title)}</a>`
+                    }
+                  </div>
+                  <button onclick="Tools.delLink('${l.id}')" class="text-rose-500 font-bold shrink-0">Hapus</button>
                 </div>
               `).join('')}
             </div>
