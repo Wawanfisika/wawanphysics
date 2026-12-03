@@ -405,9 +405,11 @@
           return {
             id,
             kind: 'file',
-            label: 'File Google Drive',
+            label: 'Media Google Drive',
             directImageUrl: `https://lh3.googleusercontent.com/d/${id}`,
-            previewUrl: `https://drive.google.com/file/d/${id}/preview`,
+            thumbnailUrl: `https://drive.google.com/thumbnail?id=${id}&sz=w1200`,
+            previewUrl: `https://drive.google.com/file/d/${id}/preview?autoplay=1`,
+            streamUrl: `https://drive.google.com/uc?export=download&id=${id}`,
             openUrl: `https://drive.google.com/file/d/${id}/view?usp=sharing`
           };
         }
@@ -415,16 +417,72 @@
         return null;
       },
 
-      sanitizeImageUrl(url) {
-        if (!url) return 'https://placehold.co/800x400/102a43/38bdf8?text=Wawanphysics';
+      isVideoUrl(url, explicitType = '') {
+        if (explicitType === 'video') return true;
+        if (!url) return false;
         const trimmed = String(url).trim();
+        return /\.(mp4|webm|ogg|mov)(\?.*)?$/i.test(trimmed) || /#video$/i.test(trimmed);
+      },
 
-        // Konversi otomatis tautan gambar Google Drive menjadi URL gambar langsung
-        const gdrive = this.parseGoogleDrive(trimmed);
-        if (gdrive && gdrive.directImageUrl) {
-          return gdrive.directImageUrl;
+      buildAutoplayVideoHTML(rawUrl, fallbackTitle = 'Video Google Drive') {
+        const cleanUrl = String(rawUrl || '').trim().replace(/#video$/i, '');
+        const gd = this.parseGoogleDrive(cleanUrl);
+        if (gd) {
+          const autoPreviewUrl = `https://drive.google.com/file/d/${gd.id}/preview?autoplay=1&mute=1`;
+          const streamCandidates = [
+            `https://drive.google.com/uc?export=download&id=${gd.id}`,
+            `https://drive.usercontent.google.com/download?id=${gd.id}&export=download&confirm=t`
+          ];
+          return `
+            <div class="relative w-full aspect-video max-h-[70vh] rounded-2xl overflow-hidden bg-slate-950 border border-slate-800">
+              <video
+                id="gdrive-autoplay-player"
+                src="${this.sanitizeUrl(streamCandidates[0])}"
+                data-alt-src="${this.sanitizeUrl(streamCandidates[1])}"
+                data-iframe-src="${this.sanitizeUrl(autoPreviewUrl)}"
+                controls
+                autoplay
+                muted
+                playsinline
+                preload="auto"
+                onloadeddata="this.play().catch(()=>{});"
+                onerror="if(!this.dataset.triedAlt){this.dataset.triedAlt='1';this.src=this.dataset.altSrc;}else{this.outerHTML='<iframe src=&quot;'+this.dataset.iframeSrc+'&quot; class=&quot;w-full h-full border-0&quot; allow=&quot;autoplay; fullscreen; encrypted-media&quot; allowfullscreen></iframe>';}"
+                class="w-full h-full object-contain bg-slate-950"
+              ></video>
+              <button
+                type="button"
+                onclick="const v=this.previousElementSibling;if(v&&v.tagName==='VIDEO'){v.muted=false;v.play().catch(()=>{});this.remove();}"
+                class="absolute bottom-14 right-3 px-3 py-1.5 rounded-xl bg-navy-900/90 hover:bg-tech-600 text-white text-[11px] font-bold shadow-lg flex items-center gap-1.5 backdrop-blur-sm border border-white/15"
+              >
+                <i data-lucide="volume-2" class="w-3.5 h-3.5 text-accent-400"></i> Aktifkan Suara
+              </button>
+            </div>
+          `;
         }
 
+        return `
+          <div class="relative w-full aspect-video max-h-[70vh] rounded-2xl overflow-hidden bg-slate-950 border border-slate-800">
+            <video
+              src="${this.sanitizeUrl(cleanUrl)}"
+              controls
+              autoplay
+              muted
+              playsinline
+              preload="auto"
+              onloadeddata="this.play().catch(()=>{});"
+              class="w-full h-full object-contain bg-slate-950"
+            ></video>
+          </div>
+        `;
+      },
+
+      sanitizeImageUrl(url) {
+        if (!url) return 'https://placehold.co/800x400/102a43/38bdf8?text=Wawanphysics';
+        const trimmed = String(url).trim().replace(/#video$/i, '');
+        const gdrive = this.parseGoogleDrive(trimmed);
+        if (gdrive) {
+          return gdrive.thumbnailUrl || gdrive.directImageUrl;
+        }
         if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
           return trimmed;
         }
@@ -434,357 +492,287 @@
         return 'https://placehold.co/800x400/102a43/38bdf8?text=Wawanphysics';
       },
 
-      session: {
-        isAdmin: false,
-        username: null,
-        expiresAt: null
-      },
+      SESSION_KEY: 'wawanphysics_admin_session_v1',
 
       isAuthenticated() {
-        if (!this.session.isAdmin) return false;
-        if (this.session.expiresAt && Date.now() > this.session.expiresAt) {
-          this.logout();
+        try {
+          const raw = sessionStorage.getItem(this.SESSION_KEY);
+          if (!raw) return false;
+          const sess = JSON.parse(raw);
+          return Boolean(sess && sess.loggedIn && sess.exp > Date.now());
+        } catch (e) {
           return false;
         }
-        return true;
       },
 
       requireAuth() {
-        if (!this.isAuthenticated()) {
-          UI.toast('Akses ditolak. Silakan login sebagai Admin terlebih dahulu.', 'error');
-          Router.navigate('admin');
-          return false;
-        }
-        return true;
+        if (this.isAuthenticated()) return true;
+        UI.toast('Sesi Admin telah berakhir. Silakan login kembali.', 'error');
+        Router.navigate('admin');
+        return false;
       },
 
       async login(username, password) {
-        const cleanUser = String(username || '').trim().toLowerCase();
-        const inputHash = await this.sha256(String(password || ''));
-        const expectedUser = String((Store.auth && Store.auth.username) || 'admin').trim().toLowerCase();
-        const expectedHash = (Store.auth && Store.auth.passwordHash)
-          ? Store.auth.passwordHash
-          : await this.sha256('darmawan2026');
-        if (cleanUser === expectedUser && inputHash === expectedHash) {
-          this.session = {
-            isAdmin: true,
-            username: Store.profile.name || 'Darmawan, S.Pd., M.Si.',
-            expiresAt: Date.now() + 2 * 60 * 60 * 1000
-          };
-          Store.logActivity('Admin login berhasil.');
-          this.updateAdminButton();
+        const u = String(username || '').trim();
+        const p = String(password || '');
+        const savedUser = (Store.auth && Store.auth.username) ? Store.auth.username : 'admin';
+        const savedHash = (Store.auth && Store.auth.passwordHash) ? Store.auth.passwordHash : '';
+        const inputHash = await this.sha256(p);
+
+        const validPass = savedHash ? (inputHash === savedHash) : (p === 'darmawan2026');
+        if (u === savedUser && validPass) {
+          sessionStorage.setItem(this.SESSION_KEY, JSON.stringify({
+            loggedIn: true,
+            username: u,
+            exp: Date.now() + 8 * 60 * 60 * 1000
+          }));
+          Store.logActivity('Admin login ke Dashboard Wawanphysics.');
           return true;
         }
         return false;
       },
 
-      async updateCredentials(currentPassword, newUsername, newPassword) {
-        if (!this.requireAuth()) return { ok: false, error: 'Sesi admin tidak valid.' };
-
-        const currentHash = await this.sha256(String(currentPassword || ''));
-        const expectedHash = (Store.auth && Store.auth.passwordHash)
-          ? Store.auth.passwordHash
-          : await this.sha256('darmawan2026');
-
-        if (currentHash !== expectedHash) {
-          return { ok: false, error: 'Password saat ini tidak sesuai.' };
-        }
-
-        const cleanUser = String(newUsername || '').trim().toLowerCase();
-        if (cleanUser.length < 3 || /\s/.test(cleanUser)) {
-          return { ok: false, error: 'Username minimal 3 karakter dan tidak boleh mengandung spasi.' };
-        }
-
-        if (newPassword && String(newPassword).length < 6) {
-          return { ok: false, error: 'Password baru minimal 6 karakter.' };
-        }
-
-        Store.auth.username = cleanUser;
-        if (newPassword) {
-          Store.auth.passwordHash = await this.sha256(String(newPassword));
-        } else if (!Store.auth.passwordHash) {
-          Store.auth.passwordHash = expectedHash;
-        }
-
-        Store.save();
-        Store.logActivity('Kredensial akun Admin (username/password) diperbarui.');
-        return { ok: true };
-      },
-
       logout() {
-        this.session = { isAdmin: false, username: null, expiresAt: null };
-        this.updateAdminButton();
+        sessionStorage.removeItem(this.SESSION_KEY);
       },
 
-      updateAdminButton() {
-        const txt = document.getElementById('admin-btn-text');
-        if (txt) txt.textContent = this.isAuthenticated() ? 'Dashboard' : 'Admin / Hub';
+      async updateCredentials(currentPassword, newUsername, newPassword) {
+        if (!this.isAuthenticated()) return { ok: false, error: 'Tidak memiliki otorisasi.' };
+        const curHash = await this.sha256(String(currentPassword || ''));
+        const savedHash = Store.auth.passwordHash || '';
+        const validCur = savedHash ? (curHash === savedHash) : (currentPassword === 'darmawan2026');
+        if (!validCur) return { ok: false, error: 'Password saat ini salah.' };
+
+        const cleanUser = String(newUsername || '').trim();
+        if (cleanUser.length < 3) return { ok: false, error: 'Username minimal 3 karakter.' };
+        Store.auth.username = cleanUser;
+
+        if (newPassword && String(newPassword).trim().length > 0) {
+          if (String(newPassword).length < 6) {
+            return { ok: false, error: 'Password baru minimal 6 karakter.' };
+          }
+          Store.auth.passwordHash = await this.sha256(String(newPassword));
+        }
+        Store.save();
+        Store.logActivity('Kredensial akun Admin diperbarui.');
+        return { ok: true };
       }
     };
 
     /* -------------------------------------------------------------------------
-     * 2. PERSISTENT STATE STORE (LOCAL STORAGE + BACKUP/RESTORE)
+     * 2. DEFAULT DATA & APPLICATION STATE STORE
      * ------------------------------------------------------------------------- */
-    const STORAGE_KEY = 'wawanphysics_hub_v2';
+    const STORAGE_KEY = 'wawanphysics_hub_state_v2';
 
     const DefaultData = {
+      auth: {
+        username: 'admin',
+        passwordHash: '' // Kosong berarti default password 'darmawan2026' hingga diubah Admin
+      },
       profile: {
         name: 'Darmawan, S.Pd., M.Si.',
-        role: 'Guru Fisika dan Matematika',
+        role: 'Guru Fisika & Matematika • EdTech Developer',
         institution: 'SMAIT Buahati Islamic School Mamuju',
-        email: 'darmawan.physics@buahatimamuju.sch.id',
+        email: 'darmawan@wawanphysics.id',
         location: 'Mamuju, Sulawesi Barat, Indonesia',
-        avatar: 'https://placehold.co/320x320/102a43/38bdf8?text=DM',
-        shortBio: 'Pendidik Fisika & Matematika yang memadukan konsep sains mendalam, pembelajaran interaktif berbasis teknologi abad ke-21, dan nilai-nilai karakter Islami.',
-        motto: 'Mengajarkan Fisika dan Matematika bukan sekadar menghafal rumus, melainkan melatih nalar untuk membaca ayat-ayat kauniyah di alam semesta.',
-        philosophy: 'Setiap siswa memiliki rasa ingin tahu ilmiah yang unik. Tugas guru adalah menyalakan percikan tersebut melalui eksperimen nyata, simulasi digital, dan pendekatan yang memanusiakan.',
+        avatar: 'https://placehold.co/400x400/102a43/38bdf8?text=Darmawan',
+        shortBio: 'Pendidik Fisika dan Matematika di SMAIT Buahati Islamic School Mamuju yang berfokus pada pengembangan media pembelajaran interaktif, simulasi sains berbasis web, dan pembinaan riset serta olimpiade siswa.',
+        philosophy: 'Fisika dan matematika bukan sekadar deretan rumus, melainkan bahasa keteraturan alam semesta yang menuntun akal untuk bertafakur.',
+        motto: 'jadikanlah niat setiap kegiatan mengajarmu sebagai ibadah',
         showVision: true,
         showMission: true,
-        vision: 'Mewujudkan ekosistem pembelajaran sains & matematika digital yang inspiratif, adaptif, dan berdampak luas bagi generasi masa depan.',
+        vision: 'Mewujudkan ekosistem pembelajaran Fisika dan Matematika yang kontekstual, kolaboratif, berbasis teknologi interaktif, dan berlandaskan nilai-nilai Islami.',
         missions: [
-          'Mengembangkan media pembelajaran interaktif berbasis web dan simulasi visual.',
-          'Mendorong budaya literasi numerasi, riset pelajar, dan pemecahan masalah tingkat tinggi (HOTS).',
-          'Berbagi modul ajar, LKPD, dan karya inovatif secara terbuka melalui Wawanphysics.'
+          'Menyajikan konsep fisika dan matematika abstrak menjadi simulasi visual yang mudah dipahami siswa.',
+          'Mengembangkan perangkat digital edukasi terbuka bagi guru dan peserta didik.',
+          'Membina budaya riset ilmiah dan kesiapan kompetisi sains sejak bangku sekolah menengah.'
         ],
         education: [
-          { id: 'edu-1', period: '2019 - 2021', title: 'Magister Sains (M.Si.) — Fisika', place: 'Program Pascasarjana Fisika', note: 'Fokus Fisika Komputasi & Pendidikan Sains' },
-          { id: 'edu-2', period: '2014 - 2018', title: 'Sarjana Pendidikan (S.Pd.) — Pendidikan Fisika', place: 'Fakultas Keguruan dan Ilmu Pendidikan', note: 'Lulus dengan predikat sangat memuaskan' }
+          { period: '2018 - 2020', title: 'Magister Sains (M.Si.) — Ilmu Fisika', place: 'Universitas Hasanuddin', note: 'Fokus kajian fisika teoretik & pemodelan komputasi.' },
+          { period: '2013 - 2017', title: 'Sarjana Pendidikan (S.Pd.) — Pendidikan Fisika', place: 'Universitas Negeri Makassar', note: 'Pengembangan media pembelajaran berbasis eksperimen.' }
         ],
         experience: [
-          { period: '2021 - Sekarang', title: 'Guru Fisika & Matematika', place: 'SMAIT Buahati Islamic School Mamuju', note: 'Pembina Olimpiade Sains (OSN) Fisika & Koordinator Inovasi Pembelajaran Digital' },
-          { period: '2018 - 2021', title: 'Pengajar & Pengembang Modul Sains', place: 'Lembaga Riset & Bimbingan Olimpiade', note: 'Menyusun modul HOTS dan simulasi praktikum virtual' }
+          { period: '2020 - Sekarang', title: 'Guru Fisika & Matematika SMA', place: 'SMAIT Buahati Islamic School Mamuju', note: 'Pengampu mata pelajaran Fisika, Matematika, serta pembina OSN & karya ilmiah.' },
+          { period: '2021 - Sekarang', title: 'Pengembang Platform Wawanphysics', place: 'Independen / EdTech', note: 'Merancang laboratorium virtual, kalkulator sains, dan bank soal interaktif.' }
         ],
         skills: [
-          { name: 'Fisika Klasik & Modern', level: 96 },
-          { name: 'Matematika & Pemodelan', level: 94 },
-          { name: 'Media Pembelajaran Interaktif (HTML/JS)', level: 90 },
-          { name: 'Desain Kurikulum Merdeka & LKPD', level: 92 },
-          { name: 'Pembinaan OSN & Riset Pelajar', level: 91 }
+          { name: 'Pengajaran Fisika & Matematika SMA', level: 96 },
+          { name: 'Simulasi Sains & Komputasi Numerik', level: 92 },
+          { name: 'Pengembangan Web Edukasi (HTML/JS)', level: 90 },
+          { name: 'Pembinaan Olimpiade & Riset Siswa', level: 94 }
         ],
         certifications: [
-          'Sertifikat Pendidik Profesional — Kemendikbudristek',
-          'Google Certified Educator — Integrasi Workspace untuk Pendidikan',
-          'Pelatihan Pembina Olimpiade Sains Nasional (OSN) Fisika SMA'
+          'Sertifikat Pendidik Profesional Bidang Studi Fisika',
+          'Pelatihan Pengembangan Media Pembelajaran Digital & STEM'
         ],
         achievements: [
-          'Pembina Siswa Peraih Medali OSN Fisika Tingkat Provinsi',
-          'Inovator Media Pembelajaran Digital Terbaik Sekolah',
-          'Penulis Modul Ajar & LKPD Terintegrasi Sains-Islam'
+          'Pembina Tim Olimpiade Sains Nasional (OSN) Tingkat Provinsi Sulawesi Barat',
+          'Inovator Media Pembelajaran Interaktif Berbasis Web Sekolah'
         ]
       },
-
       features: [
-        { id: 'home', name: 'Home', desc: 'Halaman utama, profil ringkas, dan blog terbaru.', icon: 'home', category: 'Core', active: true, route: 'home', access: 'public', showOnHome: false, order: 1 },
-        { id: 'about', name: 'About Me', desc: 'Profil profesional, pendidikan, keahlian, dan filosofi mengajar.', icon: 'user', category: 'Core', active: true, route: 'about', access: 'public', showOnHome: true, order: 2 },
-        { id: 'portfolio', name: 'Proyek', desc: 'Media pembelajaran, modul ajar, LKPD, aplikasi, dan karya ilmiah.', icon: 'briefcase', category: 'Showcase', active: true, route: 'portfolio', access: 'public', showOnHome: true, order: 3 },
-        { id: 'projects', name: 'Portofolio', desc: 'Portofolio pengembangan aplikasi pendidikan & papan Kanban.', icon: 'folder-kanban', category: 'Showcase', active: true, route: 'projects', access: 'public', showOnHome: true, order: 4 },
-        { id: 'blog', name: 'Blog', desc: 'Artikel fisika, matematika, dan refleksi pendidikan di bawah halaman utama.', icon: 'book-open', category: 'Content', active: true, route: 'blog', access: 'public', showOnHome: false, order: 5 },
-        { id: 'tools', name: 'My Tools', desc: 'Kalkulator fisika/matematika, konverter SI, generator soal & AI Assistant.', icon: 'wrench', category: 'Workspace', active: true, route: 'tools', access: 'public', showOnHome: true, order: 6 },
-        { id: 'contact', name: 'Contact', desc: 'Kolaborasi, undangan pelatihan, dan pesan langsung.', icon: 'mail', category: 'Core', active: true, route: 'contact', access: 'public', showOnHome: false, order: 7 }
+        { id: 'f-home', name: 'Home', route: 'home', icon: 'home', category: 'Core', desc: 'Beranda utama Wawanphysics', active: true, showOnHome: false, order: 1 },
+        { id: 'f-about', name: 'About Me', route: 'about', icon: 'user', category: 'Core', desc: 'Profil, visi misi, pendidikan & keahlian', active: true, showOnHome: true, order: 2 },
+        { id: 'f-blog', name: 'Blog', route: 'blog', icon: 'book-open', category: 'Konten', desc: 'Artikel fisika, matematika & catatan mengajar', active: true, showOnHome: false, order: 3 },
+        { id: 'f-gallery', name: 'Galeri', route: 'gallery', icon: 'image', category: 'Media', desc: 'Dokumentasi foto & video pembelajaran', active: true, showOnHome: false, order: 4 },
+        { id: 'f-portfolio', name: 'Proyek', route: 'portfolio', icon: 'briefcase', category: 'Karya', desc: 'Kumpulan proyek media ajar & publikasi', active: true, showOnHome: true, order: 5 },
+        { id: 'f-projects', name: 'Portofolio', route: 'projects', icon: 'folder-kanban', category: 'Riset', desc: 'Portofolio inovasi & progres riset', active: true, showOnHome: true, order: 6 },
+        { id: 'f-tools', name: 'My Tools', route: 'tools', icon: 'wrench', category: 'Workspace', desc: 'Kalkulator fisika, matematika & AI assistant', active: true, showOnHome: true, order: 7 },
+        { id: 'f-contact', name: 'Contact', route: 'contact', icon: 'mail', category: 'Core', desc: 'Hubungi & kolaborasi pendidikan', active: true, showOnHome: false, order: 8 }
       ],
-
+      articles: [
+        {
+          id: 'art-1',
+          title: 'Memahami Hukum Newton dalam Kehidupan Sehari-hari dengan Pendekatan Visual',
+          category: 'Fisika',
+          tags: ['Mekanika', 'Hukum Newton', 'Konsep Dasar'],
+          status: 'Published',
+          date: '2026-02-14',
+          views: 142,
+          cover: 'https://placehold.co/800x450/102a43/38bdf8?text=Hukum+Newton+Visual',
+          excerpt: 'Mengapa penumpang terdorong ke depan saat bus direm mendadak? Mari bedah ketiga Hukum Newton secara intuitif dan matematis.',
+          content: '## Pengantar Dinamika\nDinamika mempelajari penyebab terjadinya gerak benda, yakni gaya. Sir Isaac Newton merumuskan tiga hukum dasar yang menjadi fondasi mekanika klasik.\n\n## Hukum I Newton (Kelembaman)\nSetiap benda akan mempertahankan keadaan diam atau bergerak lurus beraturan selama resultan gaya yang bekerja padanya sama dengan nol (ΣF = 0).\n\n## Hukum II & III Newton\nPercepatan benda berbanding lurus dengan resultan gaya dan berbanding terbalik dengan massanya (a = ΣF / m). Sementara setiap gaya aksi selalu menimbulkan gaya reaksi yang sama besar dan berlawanan arah.'
+        },
+        {
+          id: 'art-2',
+          title: 'Aplikasi Turunan Fungsi dalam Menentukan Kecepatan & Percepatan Sesaat',
+          category: 'Matematika',
+          tags: ['Kalkulus', 'Turunan', 'Kinematika'],
+          status: 'Published',
+          date: '2026-03-02',
+          views: 98,
+          cover: 'https://placehold.co/800x450/0b192c/fbbf24?text=Kalkulus+Kinematika',
+          excerpt: 'Jembatan indah antara matematika dan fisika: bagaimana konsep limit dan turunan menjelaskan gerak partikel setiap detik.',
+          content: '## Dari Rata-Rata Menuju Sesaat\nKecepatan rata-rata dihitung dari perpindahan dibagi selang waktu. Ketika selang waktu Δt mendekati nol, kita memperoleh turunan pertama fungsi posisi x(t) terhadap waktu t.\n\n## Hubungan Matematis\nv(t) = dx/dt dan a(t) = dv/dt = d²x/dt². Dengan memahami kalkulus diferensial, siswa dapat menganalisis gerak benda dengan percepatan yang berubah-ubah.'
+        }
+      ],
+      gallery: [
+        {
+          id: 'gal-1',
+          title: 'Praktikum Mekanika & Analisis Gerak di Laboratorium Fisika',
+          mediaType: 'image',
+          category: 'Pembelajaran',
+          date: '2026-01-20',
+          caption: 'Siswa kelas XI melakukan pengukuran percepatan gravitasi menggunakan bandul matematis dan sensor waktu.',
+          image: 'https://placehold.co/800x550/102a43/38bdf8?text=Praktikum+Fisika+SMAIT'
+        },
+        {
+          id: 'gal-2',
+          title: 'Pembinaan Intensif Olimpiade Sains Nasional (OSN) Fisika & Matematika',
+          mediaType: 'image',
+          category: 'OSN',
+          date: '2026-02-10',
+          caption: 'Sesi pemecahan masalah analitik dan pemodelan fisika bersama tim olimpiade sekolah.',
+          image: 'https://placehold.co/800x550/243b53/fbbf24?text=Pembinaan+OSN+Sains'
+        }
+      ],
       portfolio: [
         {
           id: 'pf-1',
-          title: 'Simulasi Interaktif Gerak Parabola & Vektor',
-          category: 'Media Pembelajaran',
-          date: '2026-02-15',
-          tech: ['HTML5 Canvas', 'JavaScript', 'Tailwind CSS'],
-          thumb: 'https://placehold.co/640x400/102a43/38bdf8?text=Simulasi+Parabola',
-          desc: 'Laboratorium virtual berbasis web yang memungkinkan siswa mengubah sudut elevasi, kecepatan awal, dan gravitasi secara real-time.',
+          title: 'Modul Interaktif Kinematika & Dinamika SMA Kelas XI',
+          category: 'Modul Ajar',
+          date: '2026-01-15',
+          tech: ['Fisika', 'LaTeX', 'Simulasi Web'],
+          thumb: 'https://placehold.co/640x400/102a43/38bdf8?text=Modul+Kinematika',
+          desc: 'Bahan ajar terstruktur dilengkapi ilustrasi vektor, contoh soal bertingkat, dan lembar kerja eksperimen mandiri.',
           url: '#'
         },
         {
           id: 'pf-2',
-          title: 'Modul Ajar Fisika Fase F: Termodinamika Terintegrasi',
-          category: 'Modul Ajar & LKPD',
-          date: '2026-01-20',
-          tech: ['Kurikulum Merdeka', 'LKPD Interaktif', 'PDF'],
-          thumb: 'https://placehold.co/640x400/0b192c/fbbf24?text=Modul+Termodinamika',
-          desc: 'Perangkat ajar lengkap mencakup asesmen diagnostik, LKPD eksperimen mesin kalor, rubrik penilaian, dan refleksi nilai karakter.',
-          url: '#'
-        },
-        {
-          id: 'pf-3',
-          title: 'Bank Soal HOTS Matematika & Fisika SMA',
-          category: 'Aplikasi Pendidikan',
-          date: '2025-11-10',
-          tech: ['Web App', 'Math Engine', 'JSON'],
-          thumb: 'https://placehold.co/640x400/0284c7/ffffff?text=Bank+Soal+HOTS',
-          desc: 'Kumpulan soal latihan berbasis pemecahan masalah untuk persiapan UTBK-SNBT dan Olimpiade Sains Nasional.',
-          url: '#'
-        },
-        {
-          id: 'pf-4',
-          title: 'Karya Ilmiah: Efektivitas Virtual Lab pada Pemahaman Konsep Listrik Dinamis',
-          category: 'Penelitian & Ilmiah',
-          date: '2025-08-05',
-          tech: ['PTK', 'Statistika', 'Publikasi'],
-          thumb: 'https://placehold.co/640x400/1e293b/38bdf8?text=Riset+Virtual+Lab',
-          desc: 'Penelitian tindakan kelas mengenai peningkatan penguasaan konsep rangkaian seri-paralel menggunakan simulasi interaktif.',
+          title: 'Laboratorium Virtual GLBB & Gerak Parabola',
+          category: 'Media Pembelajaran',
+          date: '2026-02-05',
+          tech: ['HTML5 Canvas', 'JavaScript', 'Fisika Komputasi'],
+          thumb: 'https://placehold.co/640x400/0b192c/fbbf24?text=Lab+Virtual+Parabola',
+          desc: 'Simulasi interaktif lintasan peluru dengan pengaturan sudut elevasi, kecepatan awal, dan grafik komponen kecepatan.',
           url: '#'
         }
       ],
-
       projects: [
         {
           id: 'prj-1',
-          name: 'Wawanphysics Virtual Lab 2.0',
-          desc: 'Pengembangan modul simulasi optik geometri, gelombang mekanik, dan rangkaian RLC berbasis web ringan.',
+          name: 'Bank Soal Adaptif Fisika & Matematika SMA',
           status: 'In Progress',
           progress: 72,
           startDate: '2026-01-10',
-          targetDate: '2026-12-20',
-          notes: 'Modul pembiasan cahaya selesai, lanjut ke interferensi celah ganda.',
+          targetDate: '2026-08-30',
+          notes: 'Penyusunan pembahasan langkah demi langkah untuk 300+ soal HOTS.',
+          desc: 'Sistem latihan soal mandiri dengan umpan balik otomatis dan pemetaan tingkat penguasaan konsep siswa.',
           demoUrl: '#',
           docUrl: '#'
         },
         {
           id: 'prj-2',
-          name: 'Sistem E-LKPD Adaptif SMAIT Buahati',
-          desc: 'Lembar kerja peserta didik digital dengan umpan balik otomatis untuk materi Kinematika dan Kalkulus Dasar.',
-          status: 'Review',
-          progress: 90,
+          name: 'Integrasi Eksperimen Smartphone Sensor dalam Pembelajaran Fisika',
+          status: 'Done',
+          progress: 100,
           startDate: '2025-09-01',
-          targetDate: '2026-06-30',
-          notes: 'Tahap uji coba kelas XI IPA dan penyempurnaan ekspor nilai.',
-          demoUrl: '#',
-          docUrl: '#'
-        },
-        {
-          id: 'prj-3',
-          name: 'Integrasi Google Sheets CMS untuk Bank Soal',
-          desc: 'Menghubungkan generator soal dengan spreadsheet cloud agar soal dapat diperbarui secara kolaboratif.',
-          status: 'Backlog',
-          progress: 25,
-          startDate: '2026-03-01',
-          targetDate: '2027-01-15',
-          notes: 'Perancangan skema tabel dan endpoint Apps Script.',
+          targetDate: '2025-12-20',
+          notes: 'Telah diujicobakan pada materi getaran harmonis dan gelombang bunyi.',
+          desc: 'Pemanfaatan sensor akselerometer dan mikrofon ponsel pintar untuk pengambilan data praktikum real-time.',
           demoUrl: '#',
           docUrl: '#'
         }
       ],
-
-      articles: [
-        {
-          id: 'art-1',
-          title: 'Memahami Hukum Newton Lewat Fenomena Sehari-hari di Sekitar Kita',
-          category: 'Fisika',
-          tags: ['Mekanika', 'Hukum Newton', 'Konsep'],
-          status: 'Published',
-          date: '2026-11-20',
-          views: 342,
-          cover: 'https://placehold.co/800x400/102a43/38bdf8?text=Hukum+Newton+Interaktif',
-          images: {},
-          excerpt: 'Mengapa penumpang terdorong ke depan saat bus direm mendadak? Mari bedah ketiga Hukum Newton secara intuitif tanpa sekadar menghafal.',
-          content: '## Mengapa Konsep Lebih Penting dari Rumus\nBanyak siswa menganggap fisika sulit karena langsung berhadapan dengan persamaan F = m.a tanpa memahami makna fisis di baliknya. Padahal, Hukum Newton adalah cerita logis tentang bagaimana benda mempertahankan keadaannya.\n\n## Hukum I Newton: Kelembaman (Inersia)\nSetiap benda cenderung mempertahankan keadaan diam atau bergerak lurus beraturan jika resultan gaya sama dengan nol. Contoh nyatanya adalah sabuk pengaman di mobil yang menahan tubuh kita saat kendaraan berhenti mendadak.\n\n## Hukum II dan III Newton dalam Praktik\nPercepatan benda berbanding lurus dengan gaya total dan berbanding terbalik dengan massanya. Sementara itu, setiap gaya aksi selalu memiliki pasangan gaya reaksi yang sama besar dan berbanding terbalik arah pada dua benda berbeda.'
-        },
-        {
-          id: 'art-2',
-          title: 'Strategi Efektif Menguasai Soal HOTS Matematika & Fisika SMA',
-          category: 'Matematika & Belajar',
-          tags: ['HOTS', 'OSN', 'Tips Belajar'],
-          status: 'Published',
-          date: '2026-11-12',
-          views: 289,
-          cover: 'https://placehold.co/800x400/0b192c/fbbf24?text=Strategi+Soal+HOTS',
-          images: {},
-          excerpt: 'Empat langkah sistematis membaca soal cerita kompleks: visualisasi diagram, identifikasi variabel, pemodelan matematis, dan uji kewajaran hasil.',
-          content: '## Langkah 1: Gambar Sketsa atau Diagram Gaya\nSebelum menulis satu angka pun, biasakan memvisualisasikan masalah. Dalam fisika, diagram benda bebas (Free Body Diagram) menyelesaikan separuh persoalan.\n\n## Langkah 2: Analisis Dimensi dan Satuan\nPastikan seluruh besaran telah dikonversi ke Sistem Internasional (SI). Analisis dimensi membantu mendeteksi kekeliruan aljabar sejak dini.\n\n## Langkah 3: Evaluasi Kewajaran Jawaban\nSelalu tanyakan: apakah angka yang diperoleh masuk akal secara fisis? Kebiasaan ini melatih intuisi sains yang kuat.'
-        },
-        {
-          id: 'art-3',
-          title: 'Integrasi Teknologi Web Ringan dalam Pembelajaran Abad ke-21',
-          category: 'Teknologi Pendidikan',
-          tags: ['EdTech', 'Web App', 'Kurikulum'],
-          status: 'Published',
-          date: '2026-10-28',
-          views: 198,
-          cover: 'https://placehold.co/800x400/0284c7/ffffff?text=EdTech+Abad+21',
-          images: {},
-          excerpt: 'Bagaimana guru dapat membangun simulasi dan kalkulator sains sederhana langsung di browser untuk menghidupkan suasana kelas.',
-          content: '## Belajar Sains Secara Visual dan Interaktif\nKonsep abstrak seperti medan magnet, gelombang elektromagnetik, dan turunan fungsi menjadi jauh lebih mudah dicerna ketika siswa dapat menggeser slider parameter dan melihat hasilnya seketika.\n\n## Keunggulan Aplikasi Web Ringan\nBerbasis browser berarti tidak perlu instalasi rumit dan dapat diakses dari ponsel, tablet, maupun laptop sekolah secara responsif.'
-        }
+      toolsList: [
+        { id: 'physics', name: 'Kalkulator Fisika', desc: 'Hitung cepat GLBB, kecepatan akhir, jarak tempuh, dan energi mekanik.', icon: 'atom', type: 'builtin', btnLabel: 'Buka Kalkulator', active: true, order: 1 },
+        { id: 'math', name: 'Kalkulator Matematika', desc: 'Penyelesaian akar persamaan kuadrat dan statistika data tunggal.', icon: 'sigma', type: 'builtin', btnLabel: 'Buka Kalkulator', active: true, order: 2 },
+        { id: 'converter', name: 'Konverter Satuan SI', desc: 'Konversi suhu (°C, K, °F), kecepatan (km/jam ↔ m/s), dan energi (eV ↔ J).', icon: 'arrow-left-right', type: 'builtin', btnLabel: 'Buka Konverter', active: true, order: 3 },
+        { id: 'quizgen', name: 'Generator Soal Latihan', desc: 'Buat soal latihan Fisika & Matematika acak lengkap dengan pembahasan.', icon: 'sparkles', type: 'builtin', btnLabel: 'Buat Soal', active: true, order: 4 },
+        { id: 'notes', name: 'Digital Notebook', desc: 'Catat ide penelitian, rumus penting, dan agenda mengajar harian.', icon: 'notebook-pen', type: 'builtin', btnLabel: 'Buka Catatan', active: true, order: 5 },
+        { id: 'todos', name: 'To-Do & Jadwal', desc: 'Kelola daftar tugas kelas, koreksi ujian, dan target proyek.', icon: 'check-square', type: 'builtin', btnLabel: 'Kelola Tugas', active: true, order: 6 },
+        { id: 'links', name: 'Link Penting', desc: 'Simpan pintasan ke PhET, GeoGebra, Google Drive materi, dan referensi.', icon: 'bookmark', type: 'builtin', btnLabel: 'Buka Daftar Link', active: true, order: 7 },
+        { id: 'ai', name: 'AI Learning Assistant', desc: 'Asisten tanya-jawab konsep Fisika & Matematika secara cepat.', icon: 'bot', type: 'builtin', btnLabel: 'Tanya Asisten', active: true, order: 8 }
       ],
-
-      gallery: [
-        {
-          id: 'gal-1',
-          title: 'Praktikum Laboratorium Fisika SMAIT Buahati',
-          category: 'Pembelajaran',
-          date: '2026-11-15',
-          caption: 'Kegiatan eksperimen kinematika dan pengukuran besaran fisika bersama peserta didik.',
-          image: 'https://placehold.co/800x600/102a43/38bdf8?text=Praktikum+Fisika'
-        },
-        {
-          id: 'gal-2',
-          title: 'Pembinaan Olimpiade Sains Nasional (OSN)',
-          category: 'Olimpiade',
-          date: '2026-10-22',
-          caption: 'Sesi pendalaman pemecahan masalah tingkat tinggi (HOTS) Fisika & Matematika.',
-          image: 'https://placehold.co/800x600/0b192c/fbbf24?text=Pembinaan+OSN'
-        },
-        {
-          id: 'gal-3',
-          title: 'Workshop Media Pembelajaran Digital',
-          category: 'Inovasi',
-          date: '2026-09-10',
-          caption: 'Berbagi praktik baik pemanfaatan simulasi interaktif berbasis web di kelas.',
-          image: 'https://placehold.co/800x600/0284c7/ffffff?text=Workshop+Digital'
-        }
-      ],
-
       workspace: {
         notes: [
-          { id: 'n-1', title: 'Rencana Praktikum Ayunan Sederhana', body: 'Siapkan benang 50cm, 70cm, 100cm, stopwatch digital, dan LKPD pengukuran percepatan gravitasi g.', updated: '2026-11-26' }
+          { id: 'n-1', title: 'Ide Praktikum Hukum Hooke', body: 'Gunakan pegas dengan konstanta berbeda untuk membandingkan grafik F terhadap Δx.', updated: '2026-02-18' }
         ],
         todos: [
-          { id: 't-1', text: 'Finalisasi kisi-kisi PAS Fisika Kelas XI', due: '2026-12-02', done: false },
-          { id: 't-2', text: 'Update materi pembinaan OSN Matematika', due: '2026-12-05', done: true }
+          { id: 't-1', text: 'Menyiapkan LKPD Gerak Melingkar Beraturan kelas XI', due: '2026-03-10', done: false }
         ],
         links: [
           { id: 'l-1', title: 'PhET Interactive Simulations', url: 'https://phet.colorado.edu', cat: 'Simulasi' },
-          { id: 'l-2', title: 'Desmos Graphing Calculator', url: 'https://www.desmos.com/calculator', cat: 'Matematika' }
+          { id: 'l-2', title: 'GeoGebra Graphing Calculator', url: 'https://www.geogebra.org', cat: 'Matematika' }
         ]
       },
-
-      toolsList: [
-        { id: 'physics', name: 'Kalkulator Fisika', desc: 'Hitung GLBB, Energi Kinetik, Potensial, dan Hukum Newton.', icon: 'atom', type: 'builtin', active: true, order: 1 },
-        { id: 'math', name: 'Kalkulator Matematika', desc: 'Persamaan kuadrat, determinan, dan statistika dasar (Mean, Median).', icon: 'calculator', type: 'builtin', active: true, order: 2 },
-        { id: 'converter', name: 'Konverter Satuan SI', desc: 'Konversi panjang, massa, suhu, kecepatan, dan energi instan.', icon: 'arrow-left-right', type: 'builtin', active: true, order: 3 },
-        { id: 'quizgen', name: 'Generator Soal Otomatis', desc: 'Buat soal latihan Fisika & Matematika beserta kunci pembahasannya.', icon: 'file-question', type: 'builtin', active: true, order: 4 },
-        { id: 'notes', name: 'Digital Notebook', desc: 'Simpan catatan mengajar, ide eksperimen, dan ringkasan materi.', icon: 'notebook-pen', type: 'builtin', active: true, order: 5 },
-        { id: 'todos', name: 'To-Do & Jadwal', desc: 'Kelola agenda harian, target modul, dan daftar tugas pribadi.', icon: 'check-square', type: 'builtin', active: true, order: 6 },
-        { id: 'links', name: 'Penyimpanan Link Penting', desc: 'Kumpulan bookmark simulasi, referensi jurnal, dan cloud drive.', icon: 'bookmark', type: 'builtin', active: true, order: 7 },
-        { id: 'ai', name: 'AI Learning Assistant', desc: 'Asisten konsep Fisika, Matematika & ide skenario pembelajaran.', icon: 'bot', type: 'builtin', active: true, order: 8 }
-      ],
-
+      contact: {
+        badge: 'Hubungi Saya',
+        heading: 'Mari Berkolaborasi dalam Pendidikan & Sains',
+        description: 'Terbuka untuk diskusi pembelajaran Fisika & Matematika, pengembangan media edukasi digital, maupun kolaborasi riset pelajar.',
+        email: 'darmawan@wawanphysics.id',
+        institution: 'SMAIT Buahati Islamic School Mamuju',
+        location: 'Mamuju, Sulawesi Barat, Indonesia',
+        hours: 'Senin - Jumat, 08.00 - 16.00 WITA',
+        whatsapp: '',
+        whatsappLabel: '',
+        formTitle: 'Kirim Pesan Langsung',
+        showForm: true,
+        socials: []
+      },
       footer: {
         quickTitle: 'Navigasi Cepat',
         quickLinks: [
-          { id: 'fq-1', label: 'Tentang Saya', type: 'route', target: 'about', icon: 'user' },
-          { id: 'fq-2', label: 'Proyek & Karya', type: 'route', target: 'portfolio', icon: 'briefcase' },
-          { id: 'fq-3', label: 'Portofolio', type: 'route', target: 'projects', icon: 'folder-kanban' },
-          { id: 'fq-4', label: 'Blog & Artikel', type: 'route', target: 'blog', icon: 'book-open' },
-          { id: 'fq-5', label: 'Galeri Kegiatan', type: 'route', target: 'gallery', icon: 'image' },
-          { id: 'fq-6', label: 'My Digital Tools', type: 'route', target: 'tools', icon: 'wrench' }
+          { id: 'fl-1', label: 'About Me', type: 'route', target: 'about', icon: 'chevron-right' },
+          { id: 'fl-2', label: 'Artikel Blog', type: 'route', target: 'blog', icon: 'chevron-right' },
+          { id: 'fl-3', label: 'Galeri Kegiatan', type: 'route', target: 'gallery', icon: 'chevron-right' },
+          { id: 'fl-4', label: 'Proyek Digital', type: 'route', target: 'portfolio', icon: 'chevron-right' },
+          { id: 'fl-5', label: 'My Tools', type: 'route', target: 'tools', icon: 'chevron-right' }
         ],
         ecoTitle: 'Integrasi & Ekosistem',
         ecoLinks: [
-          { id: 'fe-1', label: 'Pencarian Global', type: 'action', target: 'cmd', icon: 'search' },
-          { id: 'fe-2', label: 'Google Drive Materi', type: 'url', target: 'https://drive.google.com', icon: 'hard-drive' },
-          { id: 'fe-3', label: 'Google Calendar Agenda', type: 'url', target: 'https://calendar.google.com', icon: 'calendar' },
-          { id: 'fe-4', label: 'Panel Admin & CMS', type: 'route', target: 'admin', icon: 'shield-check' }
+          { id: 'fe-1', label: 'Pencarian Cepat Konten', type: 'action', target: 'cmd', icon: 'search' },
+          { id: 'fe-2', label: 'PhET Simulations', type: 'url', target: 'https://phet.colorado.edu', icon: 'external-link' },
+          { id: 'fe-3', label: 'GeoGebra', type: 'url', target: 'https://www.geogebra.org', icon: 'external-link' }
         ]
       },
-
       themeConfig: {
         mode: 'system',
         primary: '#102a43',
         tech: '#0ea5e9',
         accent: '#f59e0b',
-        fontBody: 'Inter',
         fontDisplay: 'Plus Jakarta Sans',
+        fontBody: 'Inter',
         fontMono: 'JetBrains Mono',
         bgType: 'default',
         bgSolid: '#0f172a',
@@ -795,606 +783,260 @@
         bgOverlay: 0.35,
         bgBlur: 0
       },
-
-      contact: {
-        badge: 'Hubungi Saya',
-        heading: 'Mari Berkolaborasi dalam Pendidikan',
-        description: 'Terbuka untuk diskusi pengembangan media pembelajaran, pembinaan OSN, workshop teknologi pendidikan, maupun kolaborasi riset.',
-        email: 'darmawan.physics@buahatimamuju.sch.id',
-        institution: 'SMAIT Buahati Islamic School Mamuju',
-        location: 'Mamuju, Sulawesi Barat, Indonesia',
-        whatsapp: '',
-        whatsappLabel: '',
-        hours: 'Senin - Jumat, 08.00 - 16.00 WITA',
-        formTitle: 'Kirim Pesan Langsung',
-        showForm: true,
-        socials: [
-          { id: 'soc-1', label: 'YouTube', url: 'https://youtube.com', icon: 'youtube' },
-          { id: 'soc-2', label: 'Instagram', url: 'https://instagram.com', icon: 'instagram' }
-        ]
-      },
-
+      stats: { visitors: 1248 },
+      activities: [
+        { text: 'Sistem Wawanphysics Digital Hub diinisialisasi.', time: 'Hari ini' }
+      ],
       messages: [],
       notifications: [
-        { id: 'nt-1', text: 'Selamat datang di Wawanphysics! Gulir ke bawah di Homepage untuk membaca Blog & Galeri terbaru.', time: 'Baru saja', read: false },
-        { id: 'nt-2', text: 'Admin dapat mengatur seluruh isi About Me (Visi & Misi, Pendidikan, Pengalaman, Keahlian, Sertifikasi & Prestasi) di Admin / Hub.', time: 'Hari ini', read: false }
-      ],
-      activities: [
-        { text: 'Sistem Wawanphysics berhasil diinisialisasi.', time: 'Hari ini' }
-      ],
-      auth: {
-        username: 'admin',
-        passwordHash: ''
-      },
-      supabaseConfig: {
-        url: 'https://uvxbqysohiooycbgpsgx.supabase.co',
-        anonKey: 'sb_publishable_9bSo0w3DMmXJPfLpvOs90w_AnpNO6nH',
-        tableName: 'wawanphysics_state',
-        rowId: 'main'
-      },
-      stats: {
-        visitors: 1248
-      }
+        { id: 'nt-1', text: 'Selamat datang di Wawanphysics Personal Digital Hub!', time: 'Baru saja', read: false }
+      ]
     };
 
     const Store = {
       data: null,
-      _syncTimer: null,
 
       init() {
+        let saved = null;
         try {
           const raw = localStorage.getItem(STORAGE_KEY);
-          if (raw) {
-            const parsed = JSON.parse(raw);
-            this.data = this.mergeDefaults(DefaultData, parsed);
-          } else {
-            this.data = JSON.parse(JSON.stringify(DefaultData));
-          }
-        } catch (err) {
-          this.data = JSON.parse(JSON.stringify(DefaultData));
+          if (raw) saved = JSON.parse(raw);
+        } catch (e) {
+          saved = null;
         }
-        this.data.stats.visitors = (this.data.stats.visitors || 1248) + 1;
-        this.saveLocalOnly();
+        this.data = this.mergeDefaults(DefaultData, saved || {});
+        if (!sessionStorage.getItem('wawanphysics_visit_counted')) {
+          this.data.stats.visitors = (this.data.stats.visitors || 0) + 1;
+          sessionStorage.setItem('wawanphysics_visit_counted', '1');
+        }
+        this.save(true);
       },
 
-      mergeDefaults(def, saved) {
-        const out = JSON.parse(JSON.stringify(def));
-        if (!saved || typeof saved !== 'object') return out;
-        Object.keys(saved).forEach(k => {
-          if (saved[k] !== undefined && saved[k] !== null) {
-            if (typeof saved[k] === 'object' && !Array.isArray(saved[k]) && out[k] && typeof out[k] === 'object') {
-              out[k] = { ...out[k], ...saved[k] };
-            } else {
-              out[k] = saved[k];
-            }
+      mergeDefaults(def, obj) {
+        const res = JSON.parse(JSON.stringify(def));
+        if (!obj || typeof obj !== 'object') return res;
+        Object.keys(obj).forEach(key => {
+          if (Array.isArray(obj[key])) {
+            res[key] = obj[key];
+          } else if (obj[key] && typeof obj[key] === 'object' && res[key] && typeof res[key] === 'object' && !Array.isArray(res[key])) {
+            res[key] = { ...res[key], ...obj[key] };
+          } else if (obj[key] !== undefined) {
+            res[key] = obj[key];
           }
         });
-        if (Array.isArray(out.features)) {
-          out.features.forEach(f => {
-            if (f.id === 'portfolio' && f.name === 'Portfolio') f.name = 'Proyek';
-            if (f.id === 'projects' && f.name === 'Projects') f.name = 'Portofolio';
-          });
-        }
-        return out;
-      },
-
-      saveLocalOnly() {
-        try {
-          localStorage.setItem(STORAGE_KEY, JSON.stringify(this.data));
-        } catch (err) {
-          UI.toast('Penyimpanan browser penuh. Gunakan gambar berukuran lebih kecil atau backup data.', 'error');
-        }
+        return res;
       },
 
       save(skipCloud = false) {
-        this.saveLocalOnly();
+        try {
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(this.data));
+        } catch (e) {
+          // Abaikan jika kuota localStorage penuh
+        }
         if (!skipCloud && typeof SupabaseSync !== 'undefined' && SupabaseSync.isConfigured()) {
-          clearTimeout(this._syncTimer);
-          this._syncTimer = setTimeout(() => {
-            SupabaseSync.push();
-          }, 600);
+          SupabaseSync.push();
         }
       },
 
       logActivity(text) {
+        if (!Array.isArray(this.data.activities)) this.data.activities = [];
         this.data.activities.unshift({
           text,
           time: new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })
         });
-        if (this.data.activities.length > 30) this.data.activities.pop();
-        this.save();
+        if (this.data.activities.length > 25) this.data.activities.length = 25;
+        this.save(true);
       },
 
+      get auth() { return this.data.auth; },
       get profile() { return this.data.profile; },
       get features() { return this.data.features; },
+      get articles() { return this.data.articles; },
+      get gallery() { return this.data.gallery; },
       get portfolio() { return this.data.portfolio; },
       get projects() { return this.data.projects; },
-      get articles() { return this.data.articles; },
-      get gallery() { if (!Array.isArray(this.data.gallery)) this.data.gallery = []; return this.data.gallery; },
+      get toolsList() { return this.data.toolsList; },
       get workspace() { return this.data.workspace; },
-      get toolsList() {
-        if (!Array.isArray(this.data.toolsList)) {
-          this.data.toolsList = JSON.parse(JSON.stringify(DefaultData.toolsList));
-        }
-        return this.data.toolsList;
-      },
+      get contact() { return this.data.contact; },
       get footer() { return this.data.footer; },
       get themeConfig() { return this.data.themeConfig; },
-      get contact() { return this.data.contact; },
-      get messages() { return this.data.messages; },
-      get notifications() { return this.data.notifications; },
+      get stats() { return this.data.stats; },
       get activities() { return this.data.activities; },
-      get auth() { return this.data.auth; },
-      get supabaseConfig() {
-        if (!this.data.supabaseConfig) {
-          this.data.supabaseConfig = { url: '', anonKey: '', tableName: 'wawanphysics_state', rowId: 'main' };
-        }
-        return this.data.supabaseConfig;
-      },
-      get stats() { return this.data.stats; }
+      get messages() { return this.data.messages; },
+      get notifications() { return this.data.notifications; }
     };
 
     /* -------------------------------------------------------------------------
-     * 2B. SUPABASE CLOUD DATABASE INTEGRATION MODULE
+     * 3. SUPABASE BACKGROUND SYNC MODULE
      * ------------------------------------------------------------------------- */
-    const SUPABASE_FALLBACK_URL = 'https://uvxbqysohiooycbgpsgx.supabase.co';
-    const SUPABASE_FALLBACK_KEY = 'sb_publishable_9bSo0w3DMmXJPfLpvOs90w_AnpNO6nH';
-
     const SupabaseSync = {
+      URL: '',
+      ANON_KEY: '',
       client: null,
-      status: 'offline',
-      lastSyncedAt: null,
-      lastError: '',
-
-      getCredentials() {
-        const cfg = Store.supabaseConfig || {};
-        const url = String(cfg.url || SUPABASE_FALLBACK_URL || '').trim();
-        const anonKey = String(cfg.anonKey || SUPABASE_FALLBACK_KEY || '').trim();
-        const tableName = String(cfg.tableName || 'wawanphysics_state').trim() || 'wawanphysics_state';
-        const rowId = String(cfg.rowId || 'main').trim() || 'main';
-        return { url, anonKey, tableName, rowId };
-      },
 
       isConfigured() {
-        const { url, anonKey } = this.getCredentials();
-        return Boolean(url && anonKey && url.startsWith('https://') && window.supabase);
+        return Boolean(this.URL && this.ANON_KEY && window.supabase);
       },
 
-      initClient() {
-        if (!this.isConfigured()) {
-          this.client = null;
-          this.status = 'offline';
-          return null;
+      getClient() {
+        if (!this.isConfigured()) return null;
+        if (!this.client) {
+          this.client = window.supabase.createClient(this.URL, this.ANON_KEY);
         }
-        try {
-          const { url, anonKey } = this.getCredentials();
-          this.client = window.supabase.createClient(url, anonKey);
-          return this.client;
-        } catch (err) {
-          this.client = null;
-          this.status = 'error';
-          this.lastError = String(err.message || err);
-          return null;
-        }
+        return this.client;
       },
 
       async pull(silent = true) {
-        if (!this.initClient()) return false;
-        const { tableName, rowId } = this.getCredentials();
-        this.status = 'syncing';
+        const sb = this.getClient();
+        if (!sb) return false;
         try {
-          const { data, error } = await this.client
-            .from(tableName)
-            .select('payload, updated_at')
-            .eq('id', rowId)
-            .maybeSingle();
-
-          if (error) {
-            this.status = 'error';
-            this.lastError = error.message;
-            if (!silent) UI.toast('Gagal memuat dari Supabase: ' + error.message, 'error');
-            return false;
-          }
-
-          if (data && data.payload) {
-            const currentCfg = { ...Store.supabaseConfig };
+          const { data, error } = await sb
+            .from('wawanphysics_state')
+            .select('payload')
+            .eq('id', 'main')
+            .single();
+          if (!error && data && data.payload) {
             Store.data = Store.mergeDefaults(DefaultData, data.payload);
-            Store.data.supabaseConfig = currentCfg;
-            Store.saveLocalOnly();
-
+            Store.save(true);
             ThemeManager.applyAll();
-            UI.renderNotifications();
             UI.renderFooter();
             Router.renderNav();
             Router.render();
-
-            this.status = 'connected';
-            this.lastError = '';
-            this.lastSyncedAt = new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-            if (!silent) UI.toast('Data terbaru berhasil dimuat dari Supabase!', 'success');
-            return true;
-          } else {
-            this.status = 'connected';
-            this.lastError = '';
-            if (Security.isAuthenticated()) {
-              await this.push(true);
-            }
-            if (!silent) UI.toast('Terhubung ke Supabase (tabel belum berisi data awal).', 'info');
+            if (!silent) UI.toast('Data berhasil disinkronkan dari cloud.', 'success');
             return true;
           }
         } catch (err) {
-          this.status = 'error';
-          this.lastError = String(err.message || err);
-          if (!silent) UI.toast('Kesalahan jaringan Supabase: ' + this.lastError, 'error');
-          return false;
+          // Gunakan cache lokal jika offline
         }
+        return false;
       },
 
-      async push(silent = true) {
-        if (!this.initClient()) return false;
-        const { tableName, rowId } = this.getCredentials();
-        this.status = 'syncing';
+      async push() {
+        const sb = this.getClient();
+        if (!sb) return false;
         try {
-          const payloadCopy = JSON.parse(JSON.stringify(Store.data));
-          delete payloadCopy.supabaseConfig;
-
-          const { error } = await this.client
-            .from(tableName)
-            .upsert({
-              id: rowId,
-              payload: payloadCopy,
-              updated_at: new Date().toISOString()
-            });
-
-          if (error) {
-            this.status = 'error';
-            this.lastError = error.message;
-            if (!silent) UI.toast('Gagal menyimpan ke Supabase: ' + error.message, 'error');
-            return false;
-          }
-
-          this.status = 'connected';
-          this.lastError = '';
-          this.lastSyncedAt = new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-          if (!silent) UI.toast('Seluruh data berhasil disinkronkan ke Supabase Cloud!', 'success');
+          await sb.from('wawanphysics_state').upsert({
+            id: 'main',
+            payload: Store.data,
+            updated_at: new Date().toISOString()
+          });
           return true;
         } catch (err) {
-          this.status = 'error';
-          this.lastError = String(err.message || err);
-          if (!silent) UI.toast('Kesalahan saat menyimpan ke Supabase: ' + this.lastError, 'error');
           return false;
         }
       }
     };
 
     /* -------------------------------------------------------------------------
-     * 3. THEME & BACKGROUND MANAGER (LIGHT/DARK/SYSTEM + ADMIN CUSTOMIZATION)
+     * 4. THEME, TYPOGRAPHY & BACKGROUND MANAGER
      * ------------------------------------------------------------------------- */
     const ThemeManager = {
       fontPresets: [
-        { name: 'Modern Sains (Default)', display: 'Plus Jakarta Sans', body: 'Inter', mono: 'JetBrains Mono', desc: 'Tegas, modern & bersih untuk edukasi sains' },
-        { name: 'Geometris Ramah', display: 'Poppins', body: 'Nunito', mono: 'JetBrains Mono', desc: 'Bulat, bersahabat & nyaman dibaca siswa' },
-        { name: 'Futuristik & Tekno', display: 'Space Grotesk', body: 'DM Sans', mono: 'Fira Code', desc: 'Nuansa teknologi modern & laboratorium digital' },
-        { name: 'Akademik & Jurnal', display: 'Playfair Display', body: 'Lora', mono: 'JetBrains Mono', desc: 'Klasik, elegan & berwibawa untuk artikel ilmiah' },
-        { name: 'Editorial Bersih', display: 'Montserrat', body: 'Open Sans', mono: 'Fira Code', desc: 'Kontras judul kuat dengan paragraf yang ringan' },
-        { name: 'Profesional Korporat', display: 'Outfit', body: 'Roboto', mono: 'JetBrains Mono', desc: 'Presisi tinggi, rapi & universal di semua layar' }
+        { name: 'Modern Sains', display: 'Plus Jakarta Sans', body: 'Inter', mono: 'JetBrains Mono', desc: 'Tegas, modern, dan optimal untuk membaca artikel sains.' },
+        { name: 'Geometris Ramah', display: 'Poppins', body: 'Nunito', mono: 'Fira Code', desc: 'Bersih, ramah pelajar, dan nyaman untuk modul interaktif.' },
+        { name: 'Futuristik & Tekno', display: 'Space Grotesk', body: 'DM Sans', mono: 'JetBrains Mono', desc: 'Nuansa laboratorium digital dan teknologi modern.' },
+        { name: 'Akademik & Jurnal', display: 'Playfair Display', body: 'Lora', mono: 'JetBrains Mono', desc: 'Klasik berwibawa layaknya jurnal ilmiah dan esai.' },
+        { name: 'Editorial Bersih', display: 'Outfit', body: 'Open Sans', mono: 'Fira Code', desc: 'Kontras judul kuat dengan keterbacaan paragraf tinggi.' },
+        { name: 'Profesional Korporat', display: 'Montserrat', body: 'Roboto', mono: 'JetBrains Mono', desc: 'Struktur rapi untuk portofolio dan profil profesional.' }
       ],
-
-      availableDisplayFonts: [
-        'Plus Jakarta Sans', 'Poppins', 'Montserrat', 'Space Grotesk', 'Outfit', 'Playfair Display', 'Merriweather', 'Inter', 'Roboto', 'DM Sans'
-      ],
-
-      availableBodyFonts: [
-        'Inter', 'Plus Jakarta Sans', 'Poppins', 'Nunito', 'Open Sans', 'Roboto', 'Lato', 'DM Sans', 'Lora', 'Merriweather'
-      ],
-
-      availableMonoFonts: [
-        'JetBrains Mono', 'Fira Code'
-      ],
-
+      availableDisplayFonts: ['Plus Jakarta Sans', 'Poppins', 'Outfit', 'Space Grotesk', 'Montserrat', 'Playfair Display', 'Merriweather'],
+      availableBodyFonts: ['Inter', 'DM Sans', 'Nunito', 'Open Sans', 'Roboto', 'Lato', 'Lora'],
+      availableMonoFonts: ['JetBrains Mono', 'Fira Code'],
       colorPresets: [
         { name: 'Wawanphysics Navy', primary: '#102a43', tech: '#0ea5e9', accent: '#f59e0b' },
-        { name: 'Sains Zamrud', primary: '#064e3b', tech: '#10b981', accent: '#f59e0b' },
-        { name: 'Kuantum Violet', primary: '#2e1065', tech: '#8b5cf6', accent: '#ec4899' },
-        { name: 'Samudra Toska', primary: '#164e63', tech: '#06b6d4', accent: '#f97316' },
-        { name: 'Energi Crimson', primary: '#4c0519', tech: '#e11d48', accent: '#fbbf24' },
-        { name: 'Minimalis Elegan', primary: '#1e293b', tech: '#3b82f6', accent: '#14b8a6' }
+        { name: 'Quantum Emerald', primary: '#064e3b', tech: '#10b981', accent: '#f59e0b' },
+        { name: 'Cosmos Indigo', primary: '#1e1b4b', tech: '#6366f1', accent: '#ec4899' },
+        { name: 'Solar Amber', primary: '#1c1917', tech: '#f97316', accent: '#eab308' },
+        { name: 'Oceanic Teal', primary: '#134e4a', tech: '#14b8a6', accent: '#38bdf8' },
+        { name: 'Royal Crimson', primary: '#4c0519', tech: '#e11d48', accent: '#fbbf24' }
       ],
-
       bgPresets: [
-        { name: 'Deep Cosmos', c1: '#07111f', c2: '#0284c7', angle: 135 },
-        { name: 'Aurora Sains', c1: '#064e3b', c2: '#0ea5e9', angle: 120 },
-        { name: 'Senja Mamuju', c1: '#1e1b4b', c2: '#d97706', angle: 140 },
-        { name: 'Nebula Ungu', c1: '#1e1b4b', c2: '#7c3aed', angle: 135 },
-        { name: 'Langit Cerah', c1: '#e0f2fe', c2: '#fef3c7', angle: 135 },
-        { name: 'Mint Modern', c1: '#ecfdf5', c2: '#e0f2fe', angle: 125 }
+        { name: 'Deep Space', c1: '#07111f', c2: '#0f294a', angle: 135 },
+        { name: 'Aurora Sky', c1: '#0f172a', c2: '#0284c7', angle: 145 },
+        { name: 'Emerald Lab', c1: '#022c22', c2: '#0d9488', angle: 135 },
+        { name: 'Twilight Nebula', c1: '#1e1b4b', c2: '#4338ca', angle: 130 }
       ],
-
-      hexToRgb(hex) {
-        const clean = String(hex || '#102a43').replace('#', '').trim();
-        const full = clean.length === 3 ? clean.split('').map(c => c + c).join('') : clean.padEnd(6, '0');
-        const num = parseInt(full, 16) || 0;
-        return {
-          r: (num >> 16) & 255,
-          g: (num >> 8) & 255,
-          b: num & 255
-        };
-      },
-
-      adjustBrightness(hex, factor) {
-        const { r, g, b } = this.hexToRgb(hex);
-        const mix = (c) => factor >= 0
-          ? Math.round(c + (255 - c) * factor)
-          : Math.round(c * (1 + factor));
-        const toHex = (v) => Math.max(0, Math.min(255, v)).toString(16).padStart(2, '0');
-        return `#${toHex(mix(r))}${toHex(mix(g))}${toHex(mix(b))}`;
-      },
-
-      getLuminance(hex) {
-        const { r, g, b } = this.hexToRgb(hex);
-        const srgb = [r, g, b].map(v => {
-          const c = v / 255;
-          return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
-        });
-        return 0.2126 * srgb[0] + 0.7152 * srgb[1] + 0.0722 * srgb[2];
-      },
-
-      ensureContrastColor(hex, onLightBg = true) {
-        let current = hex;
-        for (let i = 0; i < 8; i++) {
-          const lum = this.getLuminance(current);
-          if (onLightBg && lum <= 0.32) break;
-          if (!onLightBg && lum >= 0.38) break;
-          current = this.adjustBrightness(current, onLightBg ? -0.22 : 0.25);
-        }
-        return current;
-      },
 
       init() {
         this.applyAll();
         if (window.matchMedia) {
           window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
-            if (Store.themeConfig.mode === 'system') this.applyMode();
+            if (Store.themeConfig.mode === 'system') this.applyColorMode();
           });
         }
       },
 
       cycle() {
-        const order = ['light', 'dark', 'system'];
-        const idx = order.indexOf(Store.themeConfig.mode || 'system');
-        Store.themeConfig.mode = order[(idx + 1) % order.length];
+        const order = ['system', 'light', 'dark'];
+        const cur = Store.themeConfig.mode || 'system';
+        Store.themeConfig.mode = order[(order.indexOf(cur) + 1) % order.length];
         Store.save();
-        this.applyMode();
-        UI.toast('Mode tampilan: ' + Store.themeConfig.mode.toUpperCase(), 'info');
+        this.applyColorMode();
+        UI.toast(`Mode tampilan: ${Store.themeConfig.mode.toUpperCase()}`, 'info');
       },
 
-      applyMode() {
+      applyColorMode() {
         const mode = Store.themeConfig.mode || 'system';
         const prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
         const isDark = mode === 'dark' || (mode === 'system' && prefersDark);
         document.documentElement.classList.toggle('dark', isDark);
-        const label = document.getElementById('theme-label');
-        if (label) label.textContent = mode.charAt(0).toUpperCase() + mode.slice(1);
+        const lbl = document.getElementById('theme-label');
+        if (lbl) lbl.textContent = mode.charAt(0).toUpperCase() + mode.slice(1);
       },
 
       applyAll() {
-        this.applyMode();
+        this.applyColorMode();
         const cfg = Store.themeConfig;
-        const p900 = cfg.primary || '#102a43';
-        const p950 = this.adjustBrightness(p900, -0.35);
-        const p800 = this.adjustBrightness(p900, 0.14);
-        const p700 = this.adjustBrightness(p900, 0.28);
+        const primary = cfg.primary || '#102a43';
+        const tech = cfg.tech || '#0ea5e9';
+        const accent = cfg.accent || '#f59e0b';
+        const fDisplay = cfg.fontDisplay || 'Plus Jakarta Sans';
+        const fBody = cfg.fontBody || 'Inter';
+        const fMono = cfg.fontMono || 'JetBrains Mono';
 
-        const t500 = cfg.tech || '#0ea5e9';
-        const t400 = this.adjustBrightness(t500, 0.25);
-        const t600 = this.adjustBrightness(t500, -0.18);
+        document.documentElement.style.setProperty('--brand-primary', primary);
+        document.documentElement.style.setProperty('--brand-tech', tech);
+        document.documentElement.style.setProperty('--brand-accent', accent);
 
-        const a500 = cfg.accent || '#f59e0b';
-        const a400 = this.adjustBrightness(a500, 0.22);
-        const a600 = this.adjustBrightness(a500, -0.18);
-
-        const pRgb = this.hexToRgb(p900);
-        const p950Rgb = this.hexToRgb(p950);
-        const tRgb = this.hexToRgb(t500);
-        const aRgb = this.hexToRgb(a500);
-
-        // Warna teks adaptif agar selalu kontras tinggi di mode terang maupun gelap
-        const pTextLight = this.ensureContrastColor(p900, true);
-        const tTextLight = this.ensureContrastColor(t600, true);
-        const tTextDark = this.ensureContrastColor(t400, false);
-        const aTextLight = this.ensureContrastColor(a600, true);
-        const aTextDark = this.ensureContrastColor(a400, false);
-        const pBtnText = this.getLuminance(p900) > 0.45 ? '#0f172a' : '#ffffff';
-        const tBtnText = this.getLuminance(t600) > 0.45 ? '#0f172a' : '#ffffff';
-
-        const fontBody = cfg.fontBody || 'Inter';
-        const fontDisplay = cfg.fontDisplay || 'Plus Jakarta Sans';
-        const fontMono = cfg.fontMono || 'JetBrains Mono';
-        const bodyFallback = ['Lora', 'Merriweather'].includes(fontBody) ? 'Georgia, serif' : 'system-ui, -apple-system, sans-serif';
-        const displayFallback = ['Playfair Display', 'Merriweather'].includes(fontDisplay) ? 'Georgia, serif' : 'system-ui, -apple-system, sans-serif';
-
-        const styleEl = document.getElementById('dynamic-theme-styles');
-        if (styleEl) {
-          styleEl.textContent = `
-            :root {
-              --brand-primary: ${p900};
-              --brand-primary-950: ${p950};
-              --brand-primary-800: ${p800};
-              --brand-primary-700: ${p700};
-              --brand-tech: ${t500};
-              --brand-tech-400: ${t400};
-              --brand-tech-600: ${t600};
-              --brand-accent: ${a500};
-              --brand-accent-400: ${a400};
-              --brand-accent-600: ${a600};
-              --brand-tech-rgb: ${tRgb.r}, ${tRgb.g}, ${tRgb.b};
-              --font-body: '${fontBody}', ${bodyFallback};
-              --font-display: '${fontDisplay}', ${displayFallback};
-              --font-mono: '${fontMono}', monospace;
-            }
-
-            /* Tipografi Kustom (Font Body, Judul & Kode) */
-            body, .font-sans, button, input, textarea, select {
-              font-family: var(--font-body) !important;
-            }
-            h1, h2, h3, h4, .font-display {
-              font-family: var(--font-display) !important;
-            }
-            code, pre, .font-mono {
-              font-family: var(--font-mono) !important;
-            }
-
-            /* Seluruh palet Primary / Navy dengan kontras terjamin */
-            .text-navy-900 { color: ${pTextLight} !important; }
-            .text-navy-700 { color: ${this.ensureContrastColor(p700, true)} !important; }
-            .dark .text-navy-900, .dark .dark\\:text-white { color: #f8fafc !important; }
-            .dark .text-navy-700, .dark .dark\\:text-sky-300 { color: ${tTextDark} !important; }
-            .bg-navy-900 { background-color: ${p900} !important; color: ${pBtnText}; }
-            .bg-navy-950 { background-color: ${p950} !important; }
-            .bg-navy-800 { background-color: ${p800} !important; }
-            .bg-tech-600, .dark .dark\\:bg-tech-600 { background-color: ${t600} !important; color: ${tBtnText}; }
-            .bg-navy-950\\/60, .bg-navy-950\\/70, .bg-navy-950\\/80, .bg-navy-950\\/95 {
-              background-color: rgba(${p950Rgb.r}, ${p950Rgb.g}, ${p950Rgb.b}, 0.88) !important;
-            }
-            .hover\\:bg-navy-800:hover { background-color: ${p800} !important; }
-            .border-navy-900 { border-color: ${p900} !important; }
-            .border-navy-800, .border-navy-800\\/70, .border-navy-800\\/80 {
-              border-color: rgba(${this.hexToRgb(p700).r}, ${this.hexToRgb(p700).g}, ${this.hexToRgb(p700).b}, 0.45) !important;
-            }
-            .border-navy-700, .border-navy-700\\/80 { border-color: ${p700} !important; }
-            .from-navy-900 {
-              --tw-gradient-from: ${p900} var(--tw-gradient-from-position) !important;
-              --tw-gradient-to: rgba(${pRgb.r}, ${pRgb.g}, ${pRgb.b}, 0) var(--tw-gradient-to-position) !important;
-              --tw-gradient-stops: var(--tw-gradient-from), var(--tw-gradient-to) !important;
-            }
-            .to-navy-800 { --tw-gradient-to: ${p800} var(--tw-gradient-to-position) !important; }
-            .shadow-navy-900\\/15 { --tw-shadow-color: rgba(${pRgb.r}, ${pRgb.g}, ${pRgb.b}, 0.25) !important; }
-
-            /* Dark mode surface & card mengikuti warna tema utama */
-            .dark body, .dark .dark\\:bg-navy-950 { background-color: ${p950} !important; }
-            .dark .dark\\:bg-navy-900, .dark .dark\\:bg-navy-900\\/60, .dark .dark\\:bg-navy-900\\/70, .dark .dark\\:bg-navy-900\\/90 {
-              background-color: rgba(${pRgb.r}, ${pRgb.g}, ${pRgb.b}, 0.95) !important;
-            }
-            .dark .dark\\:bg-navy-800, .dark .dark\\:hover\\:bg-navy-800:hover, .dark .dark\\:hover\\:bg-navy-800\\/70:hover, .dark .dark\\:hover\\:bg-navy-800\\/80:hover {
-              background-color: ${p800} !important;
-            }
-            .dark .dark\\:bg-navy-950\\/60, .dark .dark\\:bg-navy-950\\/70, .dark .dark\\:bg-navy-950\\/80, .dark .dark\\:bg-navy-950\\/95 {
-              background-color: rgba(${p950Rgb.r}, ${p950Rgb.g}, ${p950Rgb.b}, 0.95) !important;
-            }
-            .dark .dark\\:border-navy-800, .dark .dark\\:border-navy-800\\/70, .dark .dark\\:border-navy-800\\/80, .dark .dark\\:border-navy-700 {
-              border-color: rgba(${this.hexToRgb(p700).r}, ${this.hexToRgb(p700).g}, ${this.hexToRgb(p700).b}, 0.6) !important;
-            }
-            .dark .dark\\:ring-navy-900 { --tw-ring-color: ${p900} !important; }
-            .glass {
-              background: rgba(255, 255, 255, 0.95) !important;
-            }
-            .glass-card {
-              background: rgba(255, 255, 255, 0.96) !important;
-            }
-            .section-surface {
-              background: rgba(255, 255, 255, 0.94) !important;
-            }
-            .dark .glass {
-              background: rgba(${pRgb.r}, ${pRgb.g}, ${pRgb.b}, 0.94) !important;
-              border-color: rgba(${tRgb.r}, ${tRgb.g}, ${tRgb.b}, 0.28) !important;
-            }
-            .dark .glass-card {
-              background: rgba(${p950Rgb.r}, ${p950Rgb.g}, ${p950Rgb.b}, 0.94) !important;
-              border-color: rgba(${tRgb.r}, ${tRgb.g}, ${tRgb.b}, 0.25) !important;
-            }
-            .dark .section-surface {
-              background: rgba(${p950Rgb.r}, ${p950Rgb.g}, ${p950Rgb.b}, 0.91) !important;
-              border-color: rgba(${tRgb.r}, ${tRgb.g}, ${tRgb.b}, 0.22) !important;
-            }
-
-            /* Kontras tinggi teks netral di mode terang maupun gelap */
-            .text-slate-400 { color: #475569 !important; }
-            .text-slate-500 { color: #334155 !important; }
-            .text-slate-600 { color: #1e293b !important; }
-            .text-slate-700 { color: #0f172a !important; }
-            .dark .text-slate-400, .dark .dark\\:text-slate-400 { color: #cbd5e1 !important; }
-            .dark .text-slate-500 { color: #cbd5e1 !important; }
-            .dark .text-slate-600, .dark .dark\\:text-slate-300 { color: #e2e8f0 !important; }
-            .dark .text-slate-700, .dark .dark\\:text-slate-200 { color: #f1f5f9 !important; }
-            input, textarea, select { color: #0f172a; }
-            .dark input, .dark textarea, .dark select { color: #f8fafc; }
-            input::placeholder, textarea::placeholder { color: #64748b !important; opacity: 1; }
-            .dark input::placeholder, .dark textarea::placeholder { color: #94a3b8 !important; opacity: 1; }
-
-            /* Palet Tech & Accent yang otomatis menyesuaikan kecerahan agar terbaca */
-            .text-tech-500, .text-tech-600 { color: ${tTextLight} !important; }
-            .dark .text-tech-400, .dark .dark\\:text-tech-400, .dark .text-tech-500, .dark .text-tech-600 { color: ${tTextDark} !important; }
-            .bg-tech-500 { background-color: ${t500} !important; }
-            .via-tech-600 {
-              --tw-gradient-to: rgba(${tRgb.r}, ${tRgb.g}, ${tRgb.b}, 0) var(--tw-gradient-to-position) !important;
-              --tw-gradient-stops: var(--tw-gradient-from), ${t600} var(--tw-gradient-via-position), var(--tw-gradient-to) !important;
-            }
-            .via-tech-500 {
-              --tw-gradient-to: rgba(${tRgb.r}, ${tRgb.g}, ${tRgb.b}, 0) var(--tw-gradient-to-position) !important;
-              --tw-gradient-stops: var(--tw-gradient-from), ${t500} var(--tw-gradient-via-position), var(--tw-gradient-to) !important;
-            }
-            .to-tech-400, .to-tech-500 { --tw-gradient-to: ${t400} var(--tw-gradient-to-position) !important; }
-            .glass-card:hover {
-              box-shadow: 0 16px 32px -12px rgba(${tRgb.r}, ${tRgb.g}, ${tRgb.b}, 0.26) !important;
-              border-color: rgba(${tRgb.r}, ${tRgb.g}, ${tRgb.b}, 0.38) !important;
-            }
-
-            /* Seluruh palet Aksen (Accent) */
-            .text-accent-400, .text-accent-500, .text-accent-600 { color: ${aTextLight} !important; }
-            .dark .text-accent-400, .dark .dark\\:text-accent-400, .dark .text-accent-500, .dark .text-accent-600 { color: ${aTextDark} !important; }
-            .bg-accent-500 { background-color: ${a500} !important; }
-            .bg-accent-500\\/15 { background-color: rgba(${aRgb.r}, ${aRgb.g}, ${aRgb.b}, 0.16) !important; }
-            .bg-accent-500\\/20 { background-color: rgba(${aRgb.r}, ${aRgb.g}, ${aRgb.b}, 0.22) !important; }
-            .bg-accent-500\\/25, .hover\\:bg-accent-500\\/25:hover { background-color: rgba(${aRgb.r}, ${aRgb.g}, ${aRgb.b}, 0.28) !important; }
-            .border-accent-500 { border-color: ${a500} !important; }
-            .to-accent-500 { --tw-gradient-to: ${a500} var(--tw-gradient-to-position) !important; }
-
-            /* Hero Gradient & Scrollbar mengikuti palet tema */
-            .hero-gradient {
-              background: radial-gradient(circle at 15% 20%, rgba(${tRgb.r}, ${tRgb.g}, ${tRgb.b}, 0.18), transparent 46%),
-                          radial-gradient(circle at 85% 30%, rgba(${aRgb.r}, ${aRgb.g}, ${aRgb.b}, 0.15), transparent 42%),
-                          linear-gradient(135deg, rgba(255, 255, 255, 0.96) 0%, rgba(248, 250, 252, 0.95) 55%, rgba(255, 255, 255, 0.96) 100%) !important;
-            }
-            .dark .hero-gradient {
-              background: radial-gradient(circle at 15% 20%, rgba(${tRgb.r}, ${tRgb.g}, ${tRgb.b}, 0.26), transparent 46%),
-                          radial-gradient(circle at 85% 30%, rgba(${aRgb.r}, ${aRgb.g}, ${aRgb.b}, 0.16), transparent 42%),
-                          linear-gradient(135deg, rgba(${p950Rgb.r}, ${p950Rgb.g}, ${p950Rgb.b}, 0.95) 0%, rgba(${pRgb.r}, ${pRgb.g}, ${pRgb.b}, 0.93) 100%) !important;
-            }
-            ::-webkit-scrollbar-thumb:hover { background: rgba(${tRgb.r}, ${tRgb.g}, ${tRgb.b}, 0.65) !important; }
+        const styleTag = document.getElementById('dynamic-theme-styles');
+        if (styleTag) {
+          styleTag.textContent = `
+            body { font-family: '${fBody}', sans-serif !important; }
+            h1, h2, h3, h4, .font-display { font-family: '${fDisplay}', sans-serif !important; }
+            code, pre, .font-mono { font-family: '${fMono}', monospace !important; }
+            .text-tech-500 { color: ${tech} !important; }
+            .bg-tech-600, .dark .dark\\:bg-tech-600 { background-color: ${tech} !important; }
+            .text-accent-500 { color: ${accent} !important; }
           `;
         }
 
         const bgLayer = document.getElementById('app-bg-layer');
         const bgOverlay = document.getElementById('app-bg-overlay');
-        if (!bgLayer || !bgOverlay) return;
+        if (bgLayer && bgOverlay) {
+          bgLayer.style.background = '';
+          bgLayer.style.backgroundImage = '';
+          bgLayer.style.filter = '';
+          bgOverlay.style.background = 'transparent';
 
-        bgLayer.style.background = '';
-        bgLayer.style.backgroundImage = '';
-        bgLayer.style.backgroundSize = 'cover';
-        bgLayer.style.backgroundPosition = 'center';
-        bgLayer.style.filter = '';
-        bgOverlay.style.background = 'transparent';
-
-        if (cfg.bgType === 'solid') {
-          bgLayer.style.background = cfg.bgSolid || '#0f172a';
-          document.body.classList.remove('bg-slate-50', 'dark:bg-navy-950');
-        } else if (cfg.bgType === 'gradient') {
-          bgLayer.style.background = `linear-gradient(${cfg.bgGradAngle || 135}deg, ${cfg.bgGrad1 || '#0f172a'}, ${cfg.bgGrad2 || '#0284c7'})`;
-          document.body.classList.remove('bg-slate-50', 'dark:bg-navy-950');
-        } else if (cfg.bgType === 'image' && cfg.bgImage) {
-          const safeImg = Security.sanitizeImageUrl(cfg.bgImage);
-          bgLayer.style.backgroundImage = `url("${safeImg}")`;
-          bgLayer.style.filter = cfg.bgBlur ? `blur(${cfg.bgBlur}px) scale(1.03)` : '';
-          bgOverlay.style.background = `rgba(7, 17, 31, ${cfg.bgOverlay ?? 0.35})`;
-          document.body.classList.remove('bg-slate-50', 'dark:bg-navy-950');
-        } else {
-          document.body.classList.add('bg-slate-50', 'dark:bg-navy-950');
+          if (cfg.bgType === 'solid') {
+            bgLayer.style.backgroundColor = cfg.bgSolid || '#0f172a';
+          } else if (cfg.bgType === 'gradient') {
+            bgLayer.style.background = `linear-gradient(${cfg.bgGradAngle || 135}deg, ${cfg.bgGrad1 || '#0f172a'}, ${cfg.bgGrad2 || '#0284c7'})`;
+          } else if (cfg.bgType === 'image' && cfg.bgImage) {
+            const safeImg = Security.sanitizeImageUrl(cfg.bgImage);
+            bgLayer.style.backgroundImage = `url("${safeImg}")`;
+            bgLayer.style.backgroundSize = 'cover';
+            bgLayer.style.backgroundPosition = 'center';
+            bgLayer.style.filter = cfg.bgBlur ? `blur(${cfg.bgBlur}px)` : '';
+            const ov = cfg.bgOverlay ?? 0.35;
+            bgOverlay.style.background = `rgba(7, 17, 31, ${ov})`;
+          }
         }
       }
     };
 
     /* -------------------------------------------------------------------------
-     * 4. MODULAR FEATURE MANAGER (PLUGIN REGISTRY)
+     * 5. FEATURE MANAGER (MODULAR MENU & HOMEPAGE WIDGET REGISTRY)
      * ------------------------------------------------------------------------- */
     const FeatureManager = {
       getActiveNav() {
@@ -1403,29 +1045,23 @@
           .sort((a, b) => (a.order || 99) - (b.order || 99));
       },
 
-      getHomeWidgets() {
-        return [...Store.features]
-          .filter(f => f.active && f.showOnHome)
-          .sort((a, b) => (a.order || 99) - (b.order || 99));
-      },
-
-      addFeature(payload) {
+      addFeature({ name, icon, category, desc, showOnHome, customContent }) {
         if (!Security.requireAuth()) return;
-        const id = 'mod-' + Date.now();
+        const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || ('mod-' + Date.now());
+        const maxOrder = Store.features.reduce((m, f) => Math.max(m, f.order || 0), 0);
         Store.features.push({
-          id,
-          name: payload.name,
-          desc: payload.desc || 'Modul fitur kustom Wawanphysics.',
-          icon: payload.icon || 'sparkles',
-          category: payload.category || 'Custom',
+          id: 'feat-' + Date.now(),
+          name,
+          route: slug,
+          icon: icon || 'sparkles',
+          category: category || 'Custom',
+          desc,
           active: true,
-          route: payload.route || id,
-          access: payload.access || 'public',
-          showOnHome: !!payload.showOnHome,
-          order: Store.features.length + 1,
-          customContent: payload.customContent || 'Konten modul kustom ini dapat dikembangkan kapan saja melalui Feature Manager.'
+          showOnHome: Boolean(showOnHome),
+          customContent: customContent || '',
+          order: maxOrder + 1
         });
-        Store.logActivity('Modul fitur baru ditambahkan: ' + payload.name);
+        Store.save();
         Router.renderNav();
         Router.render();
       },
@@ -1433,7 +1069,7 @@
       toggleActive(id) {
         if (!Security.requireAuth()) return;
         const f = Store.features.find(x => x.id === id);
-        if (!f || f.id === 'home') return;
+        if (!f || f.route === 'home') return;
         f.active = !f.active;
         Store.save();
         Router.renderNav();
@@ -1451,13 +1087,13 @@
 
       moveOrder(id, dir) {
         if (!Security.requireAuth()) return;
-        const sorted = [...Store.features].sort((a, b) => a.order - b.order);
+        const sorted = [...Store.features].sort((a, b) => (a.order || 99) - (b.order || 99));
         const idx = sorted.findIndex(x => x.id === id);
-        const swapIdx = idx + dir;
-        if (idx < 0 || swapIdx < 0 || swapIdx >= sorted.length) return;
-        const temp = sorted[idx].order;
-        sorted[idx].order = sorted[swapIdx].order;
-        sorted[swapIdx].order = temp;
+        const swap = idx + dir;
+        if (idx < 0 || swap < 0 || swap >= sorted.length) return;
+        const tmp = sorted[idx].order;
+        sorted[idx].order = sorted[swap].order;
+        sorted[swap].order = tmp;
         Store.save();
         Router.renderNav();
         Router.render();
@@ -1465,112 +1101,76 @@
 
       deleteFeature(id) {
         if (!Security.requireAuth()) return;
-        const coreIds = ['home', 'about', 'portfolio', 'projects', 'blog', 'tools', 'contact'];
-        if (coreIds.includes(id)) {
-          UI.toast('Modul inti tidak dapat dihapus, namun dapat dinonaktifkan.', 'error');
+        const f = Store.features.find(x => x.id === id);
+        if (!f || f.category === 'Core') {
+          UI.toast('Modul inti tidak dapat dihapus, cukup dinonaktifkan.', 'info');
           return;
         }
-        UI.confirm('Hapus Modul Fitur', 'Modul kustom ini akan dihapus permanen. Lanjutkan?', () => {
+        UI.confirm('Hapus Modul', `Modul "${f.name}" akan dihapus permanen. Lanjutkan?`, () => {
           Store.data.features = Store.features.filter(x => x.id !== id);
           Store.save();
           Router.renderNav();
           Router.render();
-          UI.toast('Modul berhasil dihapus.', 'success');
+          UI.toast('Modul dihapus.', 'success');
         });
       }
     };
 
     /* -------------------------------------------------------------------------
-     * 5. UI UTILITIES (TOAST, MODAL, CONFIRM, NOTIFICATIONS, FOOTER)
+     * 6. UI HELPERS, NOTIFICATIONS, MODAL & BRAND LOGO SYNC
      * ------------------------------------------------------------------------- */
     const UI = {
-      confirmCallback: null,
+      _confirmCallback: null,
 
-      toast(message, type = 'info') {
-        const container = document.getElementById('toast-container');
-        if (!container) return;
+      toast(msg, type = 'info') {
+        const box = document.getElementById('toast-container');
+        if (!box) return;
         const colors = {
-          success: 'bg-emerald-600 text-white',
-          error: 'bg-rose-600 text-white',
-          info: 'bg-navy-900 dark:bg-tech-600 text-white'
+          success: 'bg-emerald-600 text-white border-emerald-500',
+          error: 'bg-rose-600 text-white border-rose-500',
+          info: 'bg-navy-900 dark:bg-tech-600 text-white border-tech-500'
         };
         const el = document.createElement('div');
-        el.className = `pointer-events-auto px-4 py-3 rounded-xl shadow-xl text-xs font-semibold flex items-center gap-2.5 fade-in ${colors[type] || colors.info}`;
-        el.innerHTML = `<i data-lucide="${type === 'success' ? 'check-circle-2' : type === 'error' ? 'alert-circle' : 'info'}" class="w-4 h-4 shrink-0"></i><span>${Security.escapeHTML(message)}</span>`;
-        container.appendChild(el);
-        lucide.createIcons();
-        setTimeout(() => {
-          el.style.opacity = '0';
-          el.style.transition = 'opacity 0.3s';
-          setTimeout(() => el.remove(), 300);
-        }, 3200);
+        el.className = `pointer-events-auto px-4 py-3 rounded-2xl shadow-xl border text-xs font-semibold flex items-center justify-between gap-3 fade-in ${colors[type] || colors.info}`;
+        el.innerHTML = `<span>${Security.escapeHTML(msg)}</span><button onclick="this.parentElement.remove()" class="opacity-80 hover:opacity-100 font-bold">×</button>`;
+        box.appendChild(el);
+        setTimeout(() => { if (el.parentElement) el.remove(); }, 3500);
       },
 
-      openModal(title, htmlContent, maxWidthClass = 'max-w-3xl') {
+      openModal(title, bodyHtml, maxWidthClass = 'max-w-3xl') {
         const modal = document.getElementById('generic-modal');
         const box = document.getElementById('generic-modal-box');
-        document.getElementById('generic-modal-title').textContent = title;
-        document.getElementById('generic-modal-body').innerHTML = htmlContent;
+        const tEl = document.getElementById('generic-modal-title');
+        const bEl = document.getElementById('generic-modal-body');
+        if (!modal || !box || !tEl || !bEl) return;
         box.className = `w-full ${maxWidthClass} max-h-[90vh] flex flex-col bg-white dark:bg-navy-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-navy-700 overflow-hidden fade-in`;
+        tEl.textContent = title;
+        bEl.innerHTML = bodyHtml;
         modal.classList.remove('hidden');
         lucide.createIcons();
       },
 
-      openDrivePreview(url, title = 'Pratinjau Google Drive') {
-        const gdrive = Security.parseGoogleDrive(url);
-        if (!gdrive) {
-          window.open(Security.sanitizeUrl(url), '_blank', 'noopener,noreferrer');
-          return;
-        }
-
-        this.openModal(title, `
-          <div class="space-y-3 text-xs">
-            <div class="flex flex-wrap items-center justify-between gap-2 p-3 rounded-xl bg-tech-500/10 border border-tech-500/25">
-              <div class="flex items-center gap-2 text-slate-700 dark:text-slate-200">
-                <i data-lucide="hard-drive" class="w-4 h-4 text-tech-500 shrink-0"></i>
-                <span><strong>${Security.escapeHTML(gdrive.label)}</strong> &bull; Pastikan akses berbagi diatur ke <em>"Siapa saja yang memiliki link"</em>.</span>
-              </div>
-              <a href="${Security.sanitizeUrl(gdrive.openUrl)}" target="_blank" rel="noopener noreferrer" class="px-3.5 py-1.5 rounded-lg bg-navy-900 dark:bg-tech-600 text-white font-bold shrink-0 inline-flex items-center gap-1">
-                Buka di Google Drive <i data-lucide="external-link" class="w-3.5 h-3.5"></i>
-              </a>
-            </div>
-            <div class="w-full h-[68vh] rounded-2xl overflow-hidden border border-slate-200 dark:border-navy-800 bg-slate-100 dark:bg-navy-950">
-              <iframe src="${Security.sanitizeUrl(gdrive.previewUrl)}" class="w-full h-full border-0" allow="autoplay; fullscreen" loading="lazy"></iframe>
-            </div>
-          </div>
-        `, 'max-w-5xl');
-      },
-
-      openSmartLink(url, title = 'Pratinjau Dokumen') {
-        if (!url || url === '#') {
-          this.toast('Tautan belum tersedia.', 'info');
-          return;
-        }
-        if (Security.parseGoogleDrive(url)) {
-          this.openDrivePreview(url, title);
-        } else {
-          window.open(Security.sanitizeUrl(url), '_blank', 'noopener,noreferrer');
-        }
-      },
-
       closeModal() {
-        document.getElementById('generic-modal').classList.add('hidden');
+        const modal = document.getElementById('generic-modal');
+        const bEl = document.getElementById('generic-modal-body');
+        if (bEl) bEl.innerHTML = '';
+        if (modal) modal.classList.add('hidden');
       },
 
       confirm(title, message, onYes) {
-        this.confirmCallback = onYes;
+        this._confirmCallback = onYes;
         document.getElementById('confirm-title').textContent = title;
         document.getElementById('confirm-message').textContent = message;
         document.getElementById('confirm-modal').classList.remove('hidden');
         lucide.createIcons();
       },
 
-      resolveConfirm(ok) {
+      resolveConfirm(confirmed) {
         document.getElementById('confirm-modal').classList.add('hidden');
-        if (ok && typeof this.confirmCallback === 'function') {
-          this.confirmCallback();
+        if (confirmed && typeof this._confirmCallback === 'function') {
+          this._confirmCallback();
         }
-        this.confirmCallback = null;
+        this._confirmCallback = null;
       },
 
       toggleMobileMenu() {
@@ -1580,44 +1180,12 @@
       toggleNotifications(e) {
         if (e) e.stopPropagation();
         const pop = document.getElementById('notif-popover');
-        const btn = document.getElementById('notif-btn');
-        if (!pop) return;
-        const willOpen = pop.classList.contains('hidden');
-        if (willOpen) {
-          this.renderNotifications();
-          pop.classList.remove('hidden');
-          if (btn) btn.setAttribute('aria-expanded', 'true');
-        } else {
-          this.closeNotifications();
-        }
+        if (pop) pop.classList.toggle('hidden');
       },
 
       closeNotifications() {
         const pop = document.getElementById('notif-popover');
-        const btn = document.getElementById('notif-btn');
-        if (pop && !pop.classList.contains('hidden')) {
-          pop.classList.add('hidden');
-          if (btn) btn.setAttribute('aria-expanded', 'false');
-        }
-      },
-
-      renderNotifications() {
-        const list = document.getElementById('notif-list');
-        const dot = document.getElementById('notif-dot');
-        if (!list) return;
-        const unread = Store.notifications.some(n => !n.read);
-        if (dot) dot.classList.toggle('hidden', !unread);
-
-        if (!Store.notifications.length) {
-          list.innerHTML = '<p class="text-slate-400 text-center py-4">Tidak ada notifikasi.</p>';
-          return;
-        }
-        list.innerHTML = Store.notifications.map(n => `
-          <div class="p-2.5 rounded-xl ${n.read ? 'bg-slate-50 dark:bg-navy-900/50 opacity-75' : 'bg-tech-500/10 border border-tech-500/20'}">
-            <p class="text-slate-700 dark:text-slate-200 leading-relaxed">${Security.escapeHTML(n.text)}</p>
-            <span class="text-[10px] text-slate-400 mt-1 block">${Security.escapeHTML(n.time)}</span>
-          </div>
-        `).join('');
+        if (pop) pop.classList.add('hidden');
       },
 
       clearNotifications(e) {
@@ -1625,164 +1193,180 @@
         Store.notifications.forEach(n => { n.read = true; });
         Store.save();
         this.renderNotifications();
-        this.closeNotifications();
-        UI.toast('Semua notifikasi ditandai sudah dibaca.', 'info');
       },
 
-      renderFooter() {
-        const ft = Store.footer;
-        const qTitle = document.getElementById('footer-quick-title');
-        const eTitle = document.getElementById('footer-eco-title');
-        const qList = document.getElementById('footer-quick-list');
-        const eList = document.getElementById('footer-eco-list');
-        const navSub = document.getElementById('nav-owner-subtitle');
-        const fBio = document.getElementById('footer-bio');
-        const fOwner = document.getElementById('footer-owner-name');
-        const navLogo = document.getElementById('nav-brand-logo');
-        const footerLogo = document.getElementById('footer-brand-logo');
-        const loaderLogo = document.getElementById('loader-logo-box');
+      renderNotifications() {
+        const list = document.getElementById('notif-list');
+        const dot = document.getElementById('notif-dot');
+        if (!list) return;
+        const unread = Store.notifications.filter(n => !n.read).length;
+        if (dot) dot.classList.toggle('hidden', unread === 0);
+        list.innerHTML = Store.notifications.length ? Store.notifications.map(n => `
+          <div class="p-2.5 rounded-xl ${n.read ? 'bg-slate-50/70 dark:bg-navy-950/40 text-slate-500' : 'bg-tech-500/10 text-slate-800 dark:text-slate-100 font-medium'}">
+            <div>${Security.escapeHTML(n.text)}</div>
+            <div class="text-[10px] text-slate-400 mt-0.5">${Security.escapeHTML(n.time)}</div>
+          </div>
+        `).join('') : '<p class="text-slate-400 text-center py-3">Tidak ada notifikasi.</p>';
+      },
 
-        const avatarRaw = String(Store.profile.avatar || '').trim();
-        const isCustomAvatar = avatarRaw && !avatarRaw.includes('placehold.co/320x320/102a43/38bdf8?text=DM');
-        const safeAvatar = Security.sanitizeImageUrl(avatarRaw);
+      openDrivePreview(url, title = 'Pratinjau Google Drive') {
+        if (typeof Pages !== 'undefined' && typeof Pages.openDrivePreview === 'function') {
+          Pages.openDrivePreview(url, title);
+        } else {
+          window.open(Security.sanitizeUrl(url), '_blank', 'noopener,noreferrer');
+        }
+      },
 
-        const applyLogoHtml = (el, iconSize) => {
-          if (!el) return;
-          if (isCustomAvatar) {
-            el.innerHTML = `<img src="${safeAvatar}" alt="${Security.escapeHTML(Store.profile.name)}" onerror="this.parentElement.innerHTML='<i data-lucide=\\'atom\\' class=\\'${iconSize} text-white\\'></i>';lucide.createIcons();" class="w-full h-full object-cover" />`;
-          } else {
-            el.innerHTML = `<i data-lucide="atom" class="${iconSize} text-white"></i>`;
-          }
-        };
-
-        applyLogoHtml(navLogo, 'w-5 h-5');
-        applyLogoHtml(footerLogo, 'w-5 h-5');
-        applyLogoHtml(loaderLogo, 'w-9 h-9');
-
-        if (navSub) navSub.textContent = Store.profile.name;
-        if (fOwner) fOwner.textContent = Store.profile.name;
-        if (fBio) fBio.textContent = `Wawanphysics adalah pusat identitas digital, blog fisika & matematika, portofolio pendidikan, dan ruang kerja interaktif milik ${Store.profile.name} — ${Store.profile.role} di ${Store.profile.institution}.`;
-        if (qTitle) qTitle.textContent = ft.quickTitle || 'Navigasi Cepat';
-        if (eTitle) eTitle.textContent = ft.ecoTitle || 'Integrasi & Ekosistem';
-
-        const renderLinkItem = (item) => {
-          const icon = `<i data-lucide="${Security.escapeHTML(item.icon || 'chevron-right')}" class="w-3.5 h-3.5 text-tech-500"></i>`;
-          if (item.type === 'url') {
-            return `<li><a href="${Security.sanitizeUrl(item.target)}" target="_blank" rel="noopener noreferrer" class="hover:text-tech-500 transition-colors inline-flex items-center gap-2">${icon}<span>${Security.escapeHTML(item.label)}</span></a></li>`;
-          }
-          if (item.type === 'action' && item.target === 'cmd') {
-            return `<li><button onclick="CommandPalette.open()" class="hover:text-tech-500 transition-colors inline-flex items-center gap-2">${icon}<span>${Security.escapeHTML(item.label)}</span></button></li>`;
-          }
-          return `<li><button onclick="Router.navigate('${Security.escapeHTML(item.target)}')" class="hover:text-tech-500 transition-colors inline-flex items-center gap-2">${icon}<span>${Security.escapeHTML(item.label)}</span></button></li>`;
-        };
-
-        if (qList) qList.innerHTML = (ft.quickLinks || []).map(renderLinkItem).join('');
-        if (eList) eList.innerHTML = (ft.ecoLinks || []).map(renderLinkItem).join('');
-        lucide.createIcons();
+      openSmartLink(url, title = 'Pratinjau Tautan') {
+        if (!url || url === '#') {
+          this.toast('Tautan belum tersedia.', 'info');
+          return;
+        }
+        if (Security.parseGoogleDrive(url)) {
+          this.openDrivePreview(url, title);
+          return;
+        }
+        window.open(Security.sanitizeUrl(url), '_blank', 'noopener,noreferrer');
       },
 
       readImageFile(file, maxMB = 3) {
         return new Promise((resolve, reject) => {
-          if (!file) return reject('File tidak dipilih.');
-          if (!/^image\/(png|jpe?g|gif|webp)$/i.test(file.type)) {
-            return reject('Format gambar harus JPG, PNG, WebP, atau GIF.');
-          }
-          if (file.size > maxMB * 1024 * 1024) {
-            return reject(`Ukuran gambar maksimal ${maxMB} MB.`);
-          }
+          if (!file) return reject('Tidak ada file yang dipilih.');
+          if (!file.type.startsWith('image/')) return reject('File harus berupa gambar (JPG, PNG, WebP).');
+          if (file.size > maxMB * 1024 * 1024) return reject(`Ukuran gambar maksimal ${maxMB} MB.`);
           const reader = new FileReader();
           reader.onload = () => resolve(reader.result);
           reader.onerror = () => reject('Gagal membaca file gambar.');
           reader.readAsDataURL(file);
         });
+      },
+
+      renderBrandLogos() {
+        const avatar = (Store.profile && Store.profile.avatar) ? String(Store.profile.avatar).trim() : '';
+        const isCustomAvatar = avatar && !avatar.includes('placehold.co');
+        const targets = [
+          { id: 'nav-brand-logo', iconSize: 'w-5 h-5' },
+          { id: 'footer-brand-logo', iconSize: 'w-5 h-5' },
+          { id: 'loader-logo-box', iconSize: 'w-9 h-9' }
+        ];
+        targets.forEach(t => {
+          const el = document.getElementById(t.id);
+          if (!el) return;
+          if (isCustomAvatar) {
+            const safeUrl = Security.sanitizeImageUrl(avatar);
+            el.innerHTML = `<img src="${safeUrl}" alt="Logo Wawanphysics" onerror="this.parentElement.innerHTML='<i data-lucide=\\'atom\\' class=\\'${t.iconSize}\\'></i>';if(window.lucide)lucide.createIcons();" class="w-full h-full object-cover" />`;
+          } else {
+            el.innerHTML = `<i data-lucide="atom" class="${t.iconSize}"></i>`;
+          }
+        });
+      },
+
+      renderFooter() {
+        this.renderBrandLogos();
+        const p = Store.profile;
+        const ft = Store.footer;
+        const sub = document.getElementById('nav-owner-subtitle');
+        const fBio = document.getElementById('footer-bio');
+        const fOwner = document.getElementById('footer-owner-name');
+        const qTitle = document.getElementById('footer-quick-title');
+        const eTitle = document.getElementById('footer-eco-title');
+        const qList = document.getElementById('footer-quick-list');
+        const eList = document.getElementById('footer-eco-list');
+
+        if (sub) sub.textContent = p.name;
+        if (fOwner) fOwner.textContent = p.name;
+        if (fBio) fBio.textContent = `Wawanphysics adalah pusat identitas digital, blog fisika & matematika, portofolio pendidikan, dan ruang kerja interaktif milik ${p.name} — ${p.institution}.`;
+        if (qTitle) qTitle.textContent = ft.quickTitle || 'Navigasi Cepat';
+        if (eTitle) eTitle.textContent = ft.ecoTitle || 'Integrasi & Ekosistem';
+
+        const renderLinkItem = (item) => {
+          if (item.type === 'route') {
+            return `<li><button onclick="Router.navigate('${Security.escapeHTML(item.target)}')" class="hover:text-tech-500 transition-colors flex items-center gap-1.5"><i data-lucide="${Security.escapeHTML(item.icon || 'chevron-right')}" class="w-3.5 h-3.5 text-tech-500"></i><span>${Security.escapeHTML(item.label)}</span></button></li>`;
+          }
+          if (item.type === 'action' && item.target === 'cmd') {
+            return `<li><button onclick="CommandPalette.open()" class="hover:text-tech-500 transition-colors flex items-center gap-1.5"><i data-lucide="${Security.escapeHTML(item.icon || 'search')}" class="w-3.5 h-3.5 text-tech-500"></i><span>${Security.escapeHTML(item.label)}</span></button></li>`;
+          }
+          return `<li><a href="${Security.sanitizeUrl(item.target)}" target="_blank" rel="noopener noreferrer" class="hover:text-tech-500 transition-colors flex items-center gap-1.5"><i data-lucide="${Security.escapeHTML(item.icon || 'external-link')}" class="w-3.5 h-3.5 text-tech-500"></i><span>${Security.escapeHTML(item.label)}</span></a></li>`;
+        };
+
+        if (qList) qList.innerHTML = (ft.quickLinks || []).map(renderLinkItem).join('');
+        if (eList) eList.innerHTML = (ft.ecoLinks || []).map(renderLinkItem).join('');
+        if (window.lucide) lucide.createIcons();
       }
     };
 
     /* -------------------------------------------------------------------------
-     * 6. COMMAND PALETTE MODULE
+     * 7. GLOBAL COMMAND PALETTE & PAGE CONTROLLERS
      * ------------------------------------------------------------------------- */
     const CommandPalette = {
       open() {
-        UI.closeNotifications();
         const modal = document.getElementById('cmd-modal');
-        const input = document.getElementById('cmd-input');
+        const inp = document.getElementById('cmd-input');
+        if (!modal || !inp) return;
         modal.classList.remove('hidden');
-        input.value = '';
+        inp.value = '';
         this.search('');
-        setTimeout(() => input.focus(), 50);
+        setTimeout(() => inp.focus(), 50);
       },
 
       close() {
-        document.getElementById('cmd-modal').classList.add('hidden');
+        const modal = document.getElementById('cmd-modal');
+        if (modal) modal.classList.add('hidden');
       },
 
       search(query) {
-        const q = String(query || '').trim().toLowerCase();
+        const q = String(query || '').toLowerCase().trim();
+        const box = document.getElementById('cmd-results');
+        if (!box) return;
         const items = [];
 
         FeatureManager.getActiveNav().forEach(f => {
-          items.push({ type: 'Halaman', title: f.name, sub: f.desc, icon: f.icon, action: () => Router.navigate(f.route) });
+          items.push({ type: 'Halaman', title: f.name, sub: f.desc, icon: f.icon, action: () => { this.close(); Router.navigate(f.route); } });
         });
-        items.push({ type: 'Bagian', title: 'Galeri Kegiatan & Dokumentasi', sub: 'Foto kegiatan di bagian paling bawah beranda', icon: 'image', action: () => Router.navigate('gallery') });
         Store.articles.filter(a => a.status === 'Published').forEach(a => {
-          items.push({ type: 'Blog', title: a.title, sub: a.category, icon: 'book-open', action: () => Pages.openArticleReader(a.id) });
-        });
-        Store.gallery.forEach(g => {
-          items.push({ type: 'Galeri', title: g.title, sub: g.category || 'Dokumentasi', icon: 'image', action: () => Pages.openGalleryLightbox(g.id) });
+          items.push({ type: 'Artikel', title: a.title, sub: a.category, icon: 'book-open', action: () => { this.close(); Pages.openArticleReader(a.id); } });
         });
         Store.portfolio.forEach(p => {
-          items.push({ type: 'Proyek', title: p.title, sub: p.category, icon: 'briefcase', action: () => { Router.navigate('portfolio'); Pages.openPortfolioDetail(p.id); } });
+          items.push({ type: 'Proyek', title: p.title, sub: p.category, icon: 'briefcase', action: () => { this.close(); Pages.openPortfolioDetail(p.id); } });
         });
-        Store.projects.forEach(pr => {
-          items.push({ type: 'Portofolio', title: pr.name, sub: pr.status + ' • ' + pr.progress + '%', icon: 'folder-kanban', action: () => Router.navigate('projects') });
+        Store.toolsList.filter(t => t.active !== false).forEach(t => {
+          items.push({ type: 'Tool', title: t.name, sub: t.desc, icon: t.icon || 'wrench', action: () => { this.close(); Tools.open(t.id); } });
         });
-        items.push({ type: 'Admin', title: 'Dashboard & Admin CMS', sub: 'Kelola konten, About Me, galeri, tema & fitur', icon: 'shield-check', action: () => Router.navigate('admin') });
 
-        const filtered = q
-          ? items.filter(i => i.title.toLowerCase().includes(q) || i.sub.toLowerCase().includes(q) || i.type.toLowerCase().includes(q))
-          : items.slice(0, 9);
-
-        const resEl = document.getElementById('cmd-results');
-        if (!filtered.length) {
-          resEl.innerHTML = '<div class="text-center py-8 text-xs text-slate-400">Tidak ada hasil untuk pencarian tersebut.</div>';
-          return;
-        }
-        this._currentItems = filtered;
-        resEl.innerHTML = filtered.map((it, idx) => `
-          <button onclick="CommandPalette.run(${idx})" class="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl hover:bg-slate-100 dark:hover:bg-navy-800 text-left transition-colors">
-            <div class="w-8 h-8 rounded-lg bg-tech-500/10 text-tech-500 flex items-center justify-center shrink-0">
-              <i data-lucide="${Security.escapeHTML(it.icon)}" class="w-4 h-4"></i>
+        const matched = items.filter(it => !q || it.title.toLowerCase().includes(q) || it.sub.toLowerCase().includes(q)).slice(0, 12);
+        box.innerHTML = matched.length ? matched.map((it, idx) => `
+          <button onclick="CommandPalette._exec(${idx})" class="w-full p-2.5 rounded-xl hover:bg-slate-100 dark:hover:bg-navy-800 flex items-center justify-between gap-3 text-left transition-colors">
+            <div class="flex items-center gap-2.5 min-w-0">
+              <i data-lucide="${Security.escapeHTML(it.icon)}" class="w-4 h-4 text-tech-500 shrink-0"></i>
+              <div class="min-w-0">
+                <div class="text-xs font-bold text-navy-900 dark:text-white truncate">${Security.escapeHTML(it.title)}</div>
+                <div class="text-[11px] text-slate-400 truncate">${Security.escapeHTML(it.sub)}</div>
+              </div>
             </div>
-            <div class="flex-1 min-w-0">
-              <div class="text-xs font-semibold text-navy-900 dark:text-white truncate">${Security.escapeHTML(it.title)}</div>
-              <div class="text-[11px] text-slate-500 dark:text-slate-400 truncate">${Security.escapeHTML(it.sub)}</div>
-            </div>
-            <span class="text-[10px] px-2 py-0.5 rounded-full bg-slate-100 dark:bg-navy-800 text-slate-500 font-medium">${Security.escapeHTML(it.type)}</span>
+            <span class="px-2 py-0.5 rounded bg-slate-100 dark:bg-navy-950 text-[10px] font-semibold text-slate-500 shrink-0">${Security.escapeHTML(it.type)}</span>
           </button>
-        `).join('');
+        `).join('') : '<p class="text-center text-xs text-slate-400 py-6">Tidak ada hasil yang cocok.</p>';
+
+        this._currentItems = matched;
         lucide.createIcons();
       },
 
-      run(idx) {
-        const it = this._currentItems && this._currentItems[idx];
-        this.close();
-        if (it && typeof it.action === 'function') it.action();
+      _exec(idx) {
+        if (this._currentItems && this._currentItems[idx]) {
+          this._currentItems[idx].action();
+        }
       }
     };
 
-    /* -------------------------------------------------------------------------
-     * 7. PAGE CONTROLLERS & VIEW RENDERERS
-     * ------------------------------------------------------------------------- */
     const Pages = {
       state: {
-        blogSearch: '',
         blogCategory: 'Semua',
         galleryCategory: 'Semua',
+        aboutTab: 'education',
         pfSearch: '',
         pfCategory: 'Semua',
         pfView: 'grid',
         projView: 'cards',
-        aboutTab: 'education',
         adminTab: 'dashboard',
         editingArticleId: null,
         tempArticleCover: '',
@@ -1790,88 +1374,62 @@
         tempGalleryImage: ''
       },
 
-      /* -------------------- HOME + BLOG + GALLERY AT THE VERY BOTTOM -------------------- */
       home() {
         const p = Store.profile;
-        const widgets = FeatureManager.getHomeWidgets();
-        const publishedCount = Store.articles.filter(a => a.status === 'Published').length;
+        const quickMods = Store.features.filter(f => f.active && f.showOnHome).sort((a, b) => (a.order || 99) - (b.order || 99));
 
         return `
           <!-- HERO SECTION -->
-          <section class="relative overflow-hidden hero-gradient border-b border-slate-200/70 dark:border-navy-800/70">
-            <canvas id="hero-canvas" class="absolute inset-0 w-full h-full pointer-events-none opacity-65"></canvas>
+          <section class="relative overflow-hidden hero-gradient border-b border-slate-200/70 dark:border-navy-800/80">
+            <canvas id="hero-canvas" class="absolute inset-0 w-full h-full pointer-events-none"></canvas>
             <div class="relative max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-14 sm:py-20">
               <div class="grid grid-cols-1 lg:grid-cols-12 gap-10 items-center">
-                <div class="lg:col-span-7 space-y-6 fade-in">
-                  <div class="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-tech-500/10 border border-tech-500/25 text-tech-600 dark:text-tech-400 text-xs font-semibold">
-                    <span class="w-2 h-2 rounded-full bg-accent-500 animate-pulse"></span>
-                    <span>Wawanphysics &bull; Personal Digital Hub</span>
+                <div class="lg:col-span-7 space-y-5 text-center lg:text-left">
+                  <div class="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-tech-500/15 border border-tech-500/30 text-tech-600 dark:text-tech-400 text-xs font-bold">
+                    <i data-lucide="atom" class="w-3.5 h-3.5"></i>
+                    <span>Personal Digital Hub &amp; EdTech Workspace</span>
                   </div>
-
-                  <div>
-                    <h1 class="font-display font-extrabold text-3xl sm:text-5xl text-navy-900 dark:text-white tracking-tight leading-tight">
-                      ${Security.escapeHTML(p.name)}
-                    </h1>
-                    <p class="mt-2 text-base sm:text-lg font-semibold text-tech-600 dark:text-tech-400 flex items-center flex-wrap gap-1.5">
-                      <span>${Security.escapeHTML(p.role)}</span>
-                      <span class="text-slate-400">&bull;</span>
-                      <span class="text-slate-600 dark:text-slate-300 font-medium">${Security.escapeHTML(p.institution)}</span>
-                    </p>
+                  <h1 class="font-display font-extrabold text-3xl sm:text-5xl text-navy-900 dark:text-white tracking-tight leading-tight">
+                    ${Security.escapeHTML(p.name)}
+                  </h1>
+                  <div class="text-sm sm:text-base font-semibold text-tech-600 dark:text-tech-400 min-h-[1.5rem]">
+                    <span id="hero-typing">Fisika &amp; Matematika Interaktif Abad ke-21</span><span class="cursor-blink">|</span>
                   </div>
-
-                  <div class="text-sm sm:text-base font-mono text-navy-700 dark:text-sky-300 bg-white/70 dark:bg-navy-900/60 border border-slate-200/80 dark:border-navy-700/80 rounded-xl px-4 py-2.5 inline-block">
-                    <span class="text-accent-500 font-bold">&gt;</span> <span id="hero-typing">Fisika &amp; Matematika Interaktif Abad ke-21</span><span class="cursor-blink text-tech-500">|</span>
-                  </div>
-
-                  <p class="text-slate-600 dark:text-slate-300 text-sm sm:text-base leading-relaxed max-w-2xl">
+                  <p class="text-sm sm:text-base text-slate-600 dark:text-slate-300 max-w-2xl mx-auto lg:mx-0 leading-relaxed">
                     ${Security.escapeHTML(p.shortBio)}
                   </p>
-
                   ${p.motto ? `
-                    <blockquote class="border-l-4 border-accent-500 pl-4 py-1 text-xs sm:text-sm italic text-slate-600 dark:text-slate-300 bg-white/50 dark:bg-navy-900/40 rounded-r-xl">
+                    <div class="p-3.5 rounded-2xl bg-white/80 dark:bg-navy-900/80 border border-slate-200/80 dark:border-navy-700/80 text-xs italic text-slate-700 dark:text-slate-200 max-w-xl mx-auto lg:mx-0">
                       "${Security.escapeHTML(p.motto)}"
-                    </blockquote>
+                    </div>
                   ` : ''}
-
-                  <div class="flex flex-wrap gap-3 pt-1">
-                    <button onclick="Router.navigate('about')" class="px-5 py-3 rounded-xl bg-navy-900 dark:bg-tech-600 hover:bg-navy-800 dark:hover:bg-tech-500 text-white text-sm font-semibold shadow-lg shadow-navy-900/15 transition-all flex items-center gap-2">
-                      <i data-lucide="user" class="w-4 h-4"></i> Tentang Saya
+                  <div class="flex flex-wrap items-center justify-center lg:justify-start gap-3 pt-2">
+                    <button onclick="Pages.scrollToBlog()" class="px-5 py-3 rounded-xl bg-navy-900 dark:bg-tech-600 hover:bg-navy-800 dark:hover:bg-tech-500 text-white text-xs sm:text-sm font-bold shadow-lg transition-all flex items-center gap-2">
+                      <i data-lucide="book-open" class="w-4 h-4"></i> Baca Artikel Blog
                     </button>
-                    <button onclick="Router.navigate('portfolio')" class="px-5 py-3 rounded-xl glass-card text-navy-900 dark:text-white text-sm font-semibold flex items-center gap-2">
-                      <i data-lucide="briefcase" class="w-4 h-4 text-tech-500"></i> Lihat Proyek
-                    </button>
-                    <button onclick="Router.navigate('contact')" class="px-5 py-3 rounded-xl border border-slate-300 dark:border-navy-700 hover:border-tech-500 text-slate-700 dark:text-slate-200 text-sm font-semibold transition-all flex items-center gap-2">
-                      <i data-lucide="mail" class="w-4 h-4 text-accent-500"></i> Hubungi Saya
+                    <button onclick="Router.navigate('tools')" class="px-5 py-3 rounded-xl glass-card text-xs sm:text-sm font-bold text-navy-900 dark:text-white hover:border-tech-500 flex items-center gap-2">
+                      <i data-lucide="wrench" class="w-4 h-4 text-tech-500"></i> Jelajahi My Tools
                     </button>
                   </div>
                 </div>
 
-                <!-- Profile Visual Card -->
-                <div class="lg:col-span-5 flex justify-center fade-in">
-                  <div class="relative w-full max-w-sm">
-                    <div class="absolute -inset-3 rounded-3xl bg-gradient-to-tr from-tech-500/25 via-transparent to-accent-500/25 blur-xl"></div>
-                    <div class="relative glass-card rounded-3xl p-6 text-center shadow-2xl">
-                      <img src="${Security.sanitizeImageUrl(p.avatar)}" alt="${Security.escapeHTML(p.name)}" onerror="this.src='https://placehold.co/320x320/102a43/38bdf8?text=DM'" class="w-36 h-36 sm:w-44 sm:h-44 rounded-2xl object-cover mx-auto shadow-xl border-4 border-white dark:border-navy-800 mb-4" />
-                      <h2 class="font-display font-bold text-lg text-navy-900 dark:text-white">${Security.escapeHTML(p.name)}</h2>
-                      <p class="text-xs text-tech-600 dark:text-tech-400 font-semibold mt-0.5">${Security.escapeHTML(p.role)}</p>
-                      <p class="text-xs text-slate-500 dark:text-slate-400 mt-1 flex items-center justify-center gap-1">
-                        <i data-lucide="map-pin" class="w-3.5 h-3.5 text-accent-500"></i> ${Security.escapeHTML(p.location)}
-                      </p>
-
-                      <div class="grid grid-cols-3 gap-2 mt-5 pt-5 border-t border-slate-200 dark:border-navy-800">
-                        <div class="p-2 rounded-xl bg-slate-50 dark:bg-navy-950/60">
-                          <div class="font-display font-extrabold text-lg text-navy-900 dark:text-white">${Store.portfolio.length}</div>
-                          <div class="text-[10px] text-slate-500">Proyek</div>
-                        </div>
-                        <div class="p-2 rounded-xl bg-slate-50 dark:bg-navy-950/60">
-                          <div class="font-display font-extrabold text-lg text-tech-500">${publishedCount}</div>
-                          <div class="text-[10px] text-slate-500">Artikel</div>
-                        </div>
-                        <div class="p-2 rounded-xl bg-slate-50 dark:bg-navy-950/60">
-                          <div class="font-display font-extrabold text-lg text-accent-500">${Store.projects.length}</div>
-                          <div class="text-[10px] text-slate-500">Portofolio</div>
-                        </div>
-                      </div>
+                <div class="lg:col-span-5 flex flex-col items-center">
+                  <div class="relative">
+                    <div class="absolute -inset-2 rounded-3xl bg-gradient-to-tr from-tech-500 to-accent-500 opacity-25 blur-xl"></div>
+                    <img src="${Security.sanitizeImageUrl(p.avatar)}" alt="${Security.escapeHTML(p.name)}" class="relative w-52 h-52 sm:w-64 sm:h-64 rounded-3xl object-cover shadow-2xl border-4 border-white dark:border-navy-800" />
+                  </div>
+                  <div class="grid grid-cols-3 gap-3 w-full max-w-sm mt-6">
+                    <div class="glass-card rounded-2xl p-3 text-center">
+                      <div class="font-display font-extrabold text-lg text-tech-500">${Store.articles.filter(a => a.status === 'Published').length}</div>
+                      <div class="text-[11px] text-slate-500">Artikel</div>
+                    </div>
+                    <div class="glass-card rounded-2xl p-3 text-center">
+                      <div class="font-display font-extrabold text-lg text-accent-500">${Store.portfolio.length}</div>
+                      <div class="text-[11px] text-slate-500">Proyek</div>
+                    </div>
+                    <div class="glass-card rounded-2xl p-3 text-center">
+                      <div class="font-display font-extrabold text-lg text-emerald-500">${Store.projects.length}</div>
+                      <div class="text-[11px] text-slate-500">Portofolio</div>
                     </div>
                   </div>
                 </div>
@@ -1879,43 +1437,34 @@
             </div>
           </section>
 
-          <!-- ACTIVE MODULAR HUB WIDGETS -->
-          ${widgets.length ? `
-          <section class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-10 pb-4">
-            <div class="section-surface rounded-3xl p-6 sm:p-8 shadow-sm">
-              <div class="flex items-center justify-between mb-6">
-                <div>
-                  <h2 class="font-display font-extrabold text-xl sm:text-2xl text-navy-900 dark:text-white">Ekosistem Modul Aktif</h2>
-                  <p class="text-xs sm:text-sm text-slate-600 dark:text-slate-300">Akses cepat ke ruang kerja dan fitur modular Wawanphysics</p>
-                </div>
-                <button onclick="Pages.scrollToBlog()" class="text-xs font-bold text-tech-600 dark:text-tech-400 hover:underline flex items-center gap-1">
-                  Langsung ke Blog <i data-lucide="arrow-down" class="w-3.5 h-3.5"></i>
-                </button>
-              </div>
+          <!-- QUICK MODULES -->
+          ${quickMods.length ? `
+            <section class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-10">
               <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-                ${widgets.map(w => `
-                  <button onclick="Router.navigate('${Security.escapeHTML(w.route)}')" class="glass-card rounded-2xl p-5 text-left group">
-                    <div class="w-11 h-11 rounded-xl bg-tech-500/15 text-tech-600 dark:text-tech-400 flex items-center justify-center mb-3 group-hover:scale-110 transition-transform">
-                      <i data-lucide="${Security.escapeHTML(w.icon)}" class="w-5 h-5"></i>
+                ${quickMods.map(m => `
+                  <button onclick="Router.navigate('${Security.escapeHTML(m.route)}')" class="glass-card rounded-2xl p-5 text-left flex items-start gap-3.5 group">
+                    <div class="w-11 h-11 rounded-xl bg-tech-500/15 text-tech-500 flex items-center justify-center shrink-0 group-hover:scale-110 transition-transform">
+                      <i data-lucide="${Security.escapeHTML(m.icon)}" class="w-5 h-5"></i>
                     </div>
-                    <h3 class="font-display font-bold text-sm text-navy-900 dark:text-white">${Security.escapeHTML(w.name)}</h3>
-                    <p class="text-xs text-slate-600 dark:text-slate-300 mt-1 line-clamp-2">${Security.escapeHTML(w.desc)}</p>
+                    <div>
+                      <div class="font-display font-bold text-sm text-navy-900 dark:text-white">${Security.escapeHTML(m.name)}</div>
+                      <p class="text-xs text-slate-500 dark:text-slate-400 mt-1 line-clamp-2">${Security.escapeHTML(m.desc)}</p>
+                    </div>
                   </button>
                 `).join('')}
               </div>
-            </div>
-          </section>
+            </section>
           ` : ''}
 
-          <!-- INTEGRATED BLOG SECTION -->
-          <section id="home-blog-section" class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 scroll-mt-20">
+          <!-- BLOG SECTION -->
+          <section id="home-blog-section" class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-12">
             <div class="section-surface rounded-3xl p-6 sm:p-8 shadow-sm">
               ${this.blogSectionHTML()}
             </div>
           </section>
 
-          <!-- PHOTO GALLERY SECTION AT THE VERY BOTTOM -->
-          <section id="home-gallery-section" class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-4 pb-8 scroll-mt-20">
+          <!-- GALLERY SECTION -->
+          <section id="home-gallery-section" class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-12">
             <div class="section-surface rounded-3xl p-6 sm:p-8 shadow-sm">
               ${this.gallerySectionHTML()}
             </div>
@@ -1933,31 +1482,23 @@
         if (el) el.scrollIntoView({ behavior: 'smooth' });
       },
 
-      /* -------------------- BLOG SECTION -------------------- */
       blogSectionHTML() {
         const published = Store.articles.filter(a => a.status === 'Published');
-        const categories = ['Semua', ...new Set(published.map(a => a.category))];
-        const q = this.state.blogSearch.toLowerCase();
-        const filtered = published.filter(a => {
-          const matchCat = this.state.blogCategory === 'Semua' || a.category === this.state.blogCategory;
-          const matchQ = !q || a.title.toLowerCase().includes(q) || a.excerpt.toLowerCase().includes(q) || (a.tags || []).some(t => t.toLowerCase().includes(q));
-          return matchCat && matchQ;
-        });
+        const categories = ['Semua', ...new Set(published.map(a => a.category || 'Umum'))];
+        const filtered = published.filter(a => this.state.blogCategory === 'Semua' || (a.category || 'Umum') === this.state.blogCategory);
 
         return `
           <div class="space-y-6">
-            <div class="flex flex-col md:flex-row md:items-end justify-between gap-4">
+            <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
               <div>
-                <span class="text-xs font-bold uppercase tracking-wider text-tech-500">Blog &amp; Artikel</span>
-                <h2 class="font-display font-extrabold text-xl sm:text-2xl text-navy-900 dark:text-white mt-1">Tulisan Fisika, Matematika &amp; Pendidikan</h2>
+                <span class="text-xs font-bold uppercase tracking-wider text-tech-500">Artikel &amp; Tulisan Ilmiah</span>
+                <h2 class="font-display font-extrabold text-xl sm:text-2xl text-navy-900 dark:text-white mt-1">Catatan Fisika, Matematika &amp; Pembelajaran</h2>
               </div>
-              <input type="text" value="${Security.escapeHTML(this.state.blogSearch)}" oninput="Pages.setBlogSearch(this.value)" placeholder="Cari artikel atau tag..." class="px-4 py-2 rounded-xl text-xs bg-white/90 dark:bg-navy-900 border border-slate-200 dark:border-navy-700 focus:outline-none focus:border-tech-500" />
-            </div>
-
-            <div class="flex flex-wrap gap-2">
-              ${categories.map(c => `
-                <button onclick="Pages.setBlogCategory('${Security.escapeHTML(c)}')" class="px-3.5 py-1.5 rounded-full text-xs font-semibold ${this.state.blogCategory===c?'bg-navy-900 dark:bg-tech-600 text-white':'bg-white/80 dark:bg-navy-900 border border-slate-200 dark:border-navy-700'}">${Security.escapeHTML(c)}</button>
-              `).join('')}
+              <div class="flex flex-wrap gap-1.5">
+                ${categories.map(c => `
+                  <button onclick="Pages.setBlogCategory('${Security.escapeHTML(c)}')" class="px-3 py-1 rounded-full text-xs font-semibold ${this.state.blogCategory===c?'bg-navy-900 dark:bg-tech-600 text-white':'bg-white/80 dark:bg-navy-900 border border-slate-200 dark:border-navy-700'}">${Security.escapeHTML(c)}</button>
+                `).join('')}
+              </div>
             </div>
 
             ${filtered.length ? `
@@ -1967,8 +1508,8 @@
                     <img src="${Security.sanitizeImageUrl(a.cover)}" alt="${Security.escapeHTML(a.title)}" class="w-full h-44 object-cover" />
                     <div class="p-5 flex-1 flex flex-col">
                       <div class="flex items-center justify-between text-[11px] mb-2">
-                        <span class="px-2.5 py-0.5 rounded-full bg-tech-500/10 text-tech-600 dark:text-tech-400 font-semibold">${Security.escapeHTML(a.category)}</span>
-                        <span class="text-slate-400">${Security.escapeHTML(a.date)} &bull; ${a.views || 0}x dibaca</span>
+                        <span class="px-2.5 py-0.5 rounded-full bg-tech-500/15 text-tech-600 dark:text-tech-400 font-semibold">${Security.escapeHTML(a.category)}</span>
+                        <span class="text-slate-400">${Security.escapeHTML(a.date)}</span>
                       </div>
                       <h3 class="font-display font-bold text-base text-navy-900 dark:text-white mb-2 line-clamp-2">${Security.escapeHTML(a.title)}</h3>
                       <p class="text-xs text-slate-600 dark:text-slate-300 flex-1 mb-4 line-clamp-3">${Security.escapeHTML(a.excerpt)}</p>
@@ -1977,20 +1518,9 @@
                   </article>
                 `).join('')}
               </div>
-            ` : '<p class="text-center text-xs text-slate-400 py-8">Tidak ada artikel yang sesuai pencarian.</p>'}
+            ` : '<p class="text-center text-xs text-slate-400 py-8">Belum ada artikel pada kategori ini.</p>'}
           </div>
         `;
-      },
-
-      setBlogSearch(val) {
-        this.state.blogSearch = val;
-        const sec = document.getElementById('home-blog-section');
-        if (sec) {
-          sec.innerHTML = `<div class="section-surface rounded-3xl p-6 sm:p-8 shadow-sm">${this.blogSectionHTML()}</div>`;
-          lucide.createIcons();
-          const inp = sec.querySelector('input');
-          if (inp) { inp.focus(); inp.setSelectionRange(val.length, val.length); }
-        }
       },
 
       setBlogCategory(cat) {
@@ -2006,67 +1536,52 @@
         const a = Store.articles.find(x => x.id === id);
         if (!a) return;
         a.views = (a.views || 0) + 1;
-        Store.save();
+        Store.save(true);
 
-        const lines = String(a.content || '').split('\n');
-        const bodyHtml = lines.map(line => {
+        const paragraphs = String(a.content || '').split('\n').map(line => {
           const trimmed = line.trim();
-          if (!trimmed) return '<div class="h-2"></div>';
+          if (!trimmed) return '';
           if (trimmed.startsWith('## ')) {
-            return `<h3 class="font-display font-bold text-lg text-navy-900 dark:text-white mt-5 mb-2">${Security.escapeHTML(trimmed.slice(3))}</h3>`;
+            return `<h3 class="font-display font-bold text-lg text-navy-900 dark:text-white pt-3">${Security.escapeHTML(trimmed.slice(3))}</h3>`;
           }
           const imgMatch = trimmed.match(/^\[\[IMG:([^|\]]+)(?:\|([^\]]*))?\]\]$/);
-          if (imgMatch && a.images && a.images[imgMatch[1]]) {
-            const cap = imgMatch[2] || '';
-            return `<figure class="my-4"><img src="${Security.sanitizeImageUrl(a.images[imgMatch[1]])}" class="w-full rounded-2xl max-h-80 object-cover" />${cap ? `<figcaption class="text-center text-xs text-slate-400 mt-1.5">${Security.escapeHTML(cap)}</figcaption>` : ''}</figure>`;
+          if (imgMatch) {
+            const key = imgMatch[1].trim();
+            const caption = imgMatch[2] || '';
+            const src = (a.images && a.images[key]) ? a.images[key] : key;
+            return `
+              <figure class="my-4 space-y-1.5">
+                <img src="${Security.sanitizeImageUrl(src)}" alt="${Security.escapeHTML(caption)}" class="w-full max-h-80 object-contain rounded-2xl bg-slate-100 dark:bg-navy-950" />
+                ${caption ? `<figcaption class="text-center text-xs text-slate-500">${Security.escapeHTML(caption)}</figcaption>` : ''}
+              </figure>
+            `;
           }
-          // Otomatis mendeteksi tautan Google Drive yang ditempelkan di baris artikel
-          const driveMatch = trimmed.match(/^(https?:\/\/(?:drive|docs)\.google\.com\/[^\s]+)$/);
-          if (driveMatch) {
-            const gd = Security.parseGoogleDrive(driveMatch[1]);
-            if (gd) {
-              return `
-                <div class="my-4 rounded-2xl overflow-hidden border border-slate-200 dark:border-navy-700 bg-slate-50 dark:bg-navy-950/70">
-                  <div class="px-4 py-2.5 flex items-center justify-between gap-2 border-b border-slate-200 dark:border-navy-800 text-xs">
-                    <span class="font-bold text-tech-600 dark:text-tech-400 flex items-center gap-1.5">
-                      <i data-lucide="hard-drive" class="w-4 h-4"></i> Lampiran ${Security.escapeHTML(gd.label)}
-                    </span>
-                    <button type="button" onclick="UI.openDrivePreview('${Security.escapeHTML(driveMatch[1])}', '${Security.escapeHTML(a.title)}')" class="px-3 py-1 rounded-lg bg-navy-900 dark:bg-tech-600 text-white font-semibold">
-                      Layar Penuh
-                    </button>
-                  </div>
-                  <iframe src="${Security.sanitizeUrl(gd.previewUrl)}" class="w-full h-80 border-0" allow="autoplay; fullscreen" loading="lazy"></iframe>
-                </div>
-              `;
-            }
-          }
-          return `<p class="text-sm text-slate-700 dark:text-slate-300 leading-relaxed mb-2">${Security.escapeHTML(trimmed)}</p>`;
+          return `<p class="text-sm text-slate-700 dark:text-slate-300 leading-relaxed">${Security.escapeHTML(trimmed)}</p>`;
         }).join('');
 
         UI.openModal(a.title, `
           <div class="space-y-4">
             <img src="${Security.sanitizeImageUrl(a.cover)}" alt="${Security.escapeHTML(a.title)}" class="w-full h-56 object-cover rounded-2xl" />
-            <div class="flex flex-wrap items-center gap-2 text-xs">
-              <span class="px-3 py-1 rounded-full bg-tech-500/15 text-tech-600 dark:text-tech-400 font-semibold">${Security.escapeHTML(a.category)}</span>
-              <span class="text-slate-400">${Security.escapeHTML(a.date)} &bull; ${a.views}x dibaca</span>
+            <div class="flex flex-wrap items-center gap-2 text-xs text-slate-500">
+              <span class="px-2.5 py-0.5 rounded-full bg-tech-500/15 text-tech-600 dark:text-tech-400 font-semibold">${Security.escapeHTML(a.category)}</span>
+              <span>${Security.escapeHTML(a.date)}</span>
+              <span>&bull; ${a.views}x dibaca</span>
             </div>
-            <div class="pt-2 border-t border-slate-200 dark:border-navy-800">${bodyHtml}</div>
+            <div class="space-y-3">${paragraphs}</div>
           </div>
         `, 'max-w-3xl');
       },
 
-      /* -------------------- GALLERY SECTION -------------------- */
       gallerySectionHTML() {
-        const items = Store.gallery;
-        const categories = ['Semua', ...new Set(items.map(g => g.category || 'Umum'))];
-        const filtered = items.filter(g => this.state.galleryCategory === 'Semua' || (g.category || 'Umum') === this.state.galleryCategory);
+        const categories = ['Semua', ...new Set(Store.gallery.map(g => g.category || 'Umum'))];
+        const filtered = Store.gallery.filter(g => this.state.galleryCategory === 'Semua' || (g.category || 'Umum') === this.state.galleryCategory);
 
         return `
           <div class="space-y-6">
             <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
               <div>
-                <span class="text-xs font-bold uppercase tracking-wider text-accent-500">Galeri Kegiatan</span>
-                <h2 class="font-display font-extrabold text-xl sm:text-2xl text-navy-900 dark:text-white mt-1">Dokumentasi Pembelajaran &amp; Prestasi</h2>
+                <span class="text-xs font-bold uppercase tracking-wider text-accent-500">Dokumentasi Kegiatan</span>
+                <h2 class="font-display font-extrabold text-xl sm:text-2xl text-navy-900 dark:text-white mt-1">Galeri Foto &amp; Video Pembelajaran</h2>
               </div>
               <div class="flex flex-wrap gap-1.5">
                 ${categories.map(c => `
@@ -2076,26 +1591,59 @@
             </div>
 
             ${filtered.length ? `
-              <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
-                ${filtered.map(g => `
-                  <button onclick="Pages.openGalleryLightbox('${Security.escapeHTML(g.id)}')" class="glass-card rounded-2xl overflow-hidden text-left group flex flex-col">
-                    <div class="overflow-hidden h-48 w-full">
-                      <img src="${Security.sanitizeImageUrl(g.image)}" alt="${Security.escapeHTML(g.title)}" class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300" />
-                    </div>
-                    <div class="p-4 flex-1">
-                      <div class="flex items-center justify-between text-[11px] mb-1">
-                        <span class="text-tech-500 font-semibold">${Security.escapeHTML(g.category || 'Umum')}</span>
-                        <span class="text-slate-400">${Security.escapeHTML(g.date || '')}</span>
+              <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
+                ${filtered.map(g => {
+                  const isVid = Security.isVideoUrl(g.image, g.mediaType);
+                  return `
+                    <div onclick="Pages.openGalleryLightbox('${Security.escapeHTML(g.id)}')" class="glass-card rounded-2xl overflow-hidden cursor-pointer group flex flex-col">
+                      <div class="relative overflow-hidden h-48 bg-slate-900">
+                        <img src="${Security.sanitizeImageUrl(g.image)}" alt="${Security.escapeHTML(g.title)}" class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300" />
+                        ${isVid ? `
+                          <div class="absolute inset-0 bg-navy-950/35 flex items-center justify-center">
+                            <div class="w-12 h-12 rounded-full bg-tech-500 text-white flex items-center justify-center shadow-xl group-hover:scale-110 transition-transform">
+                              <i data-lucide="play" class="w-5 h-5 fill-current ml-0.5"></i>
+                            </div>
+                          </div>
+                          <span class="absolute top-2.5 left-2.5 px-2.5 py-0.5 rounded-full bg-navy-950/80 text-white text-[10px] font-bold tracking-wider">VIDEO</span>
+                        ` : ''}
                       </div>
-                      <h3 class="font-display font-bold text-sm text-navy-900 dark:text-white">${Security.escapeHTML(g.title)}</h3>
-                      ${g.caption ? `<p class="text-xs text-slate-500 dark:text-slate-400 mt-1 line-clamp-2">${Security.escapeHTML(g.caption)}</p>` : ''}
+                      <div class="p-4 flex-1 flex flex-col">
+                        <div class="flex items-center justify-between text-[11px] mb-1.5">
+                          <span class="font-semibold text-tech-500">${Security.escapeHTML(g.category || 'Umum')}</span>
+                          <span class="text-slate-400">${Security.escapeHTML(g.date || '')}</span>
+                        </div>
+                        <h3 class="font-display font-bold text-sm text-navy-900 dark:text-white line-clamp-2">${Security.escapeHTML(g.title)}</h3>
+                        ${g.caption ? `<p class="text-xs text-slate-500 dark:text-slate-400 mt-1 line-clamp-2">${Security.escapeHTML(g.caption)}</p>` : ''}
+                      </div>
                     </div>
-                  </button>
-                `).join('')}
+                  `;
+                }).join('')}
               </div>
-            ` : '<p class="text-center text-xs text-slate-400 py-8">Belum ada foto pada kategori ini.</p>'}
+            ` : '<p class="text-center text-xs text-slate-400 py-8">Belum ada foto atau video pada kategori ini.</p>'}
           </div>
         `;
+      },
+
+      openDrivePreview(url, title = 'Pratinjau Google Drive') {
+        const gd = Security.parseGoogleDrive(url);
+        if (!gd) {
+          window.open(Security.sanitizeUrl(url), '_blank', 'noopener,noreferrer');
+          return;
+        }
+        const isVid = Security.isVideoUrl(url);
+        UI.openModal(title, `
+          <div class="space-y-3">
+            ${isVid ? Security.buildAutoplayVideoHTML(url, title) : `
+              <div class="w-full h-[65vh] rounded-2xl overflow-hidden border border-slate-200 dark:border-navy-800 bg-slate-100 dark:bg-navy-950">
+                <iframe src="${Security.sanitizeUrl(gd.previewUrl)}" class="w-full h-full border-0" allow="autoplay; fullscreen" loading="lazy"></iframe>
+              </div>
+            `}
+            <div class="flex items-center justify-between text-xs text-slate-500">
+              <span>${Security.escapeHTML(gd.label)}</span>
+              <a href="${Security.sanitizeUrl(gd.openUrl)}" target="_blank" rel="noopener noreferrer" class="text-tech-500 font-bold hover:underline">Buka di Google Drive ↗</a>
+            </div>
+          </div>
+        `, 'max-w-4xl');
       },
 
       setGalleryCategory(cat) {
@@ -2110,16 +1658,37 @@
       openGalleryLightbox(id) {
         const g = Store.gallery.find(x => x.id === id);
         if (!g) return;
+        const cleanUrl = String(g.image || '').trim().replace(/#video$/i, '');
+        const isVideo = Security.isVideoUrl(g.image, g.mediaType);
+        const gd = Security.parseGoogleDrive(cleanUrl);
+
+        let mediaHtml = '';
+        if (isVideo) {
+          mediaHtml = `
+            ${Security.buildAutoplayVideoHTML(cleanUrl, g.title)}
+            ${gd ? `
+              <div class="flex items-center justify-between text-[11px] text-slate-500">
+                <span>Video terputar otomatis &bull; Klik "Aktifkan Suara" bila masih senyap</span>
+                <a href="${Security.sanitizeUrl(gd.openUrl)}" target="_blank" rel="noopener noreferrer" class="text-tech-500 font-bold hover:underline">Buka di Google Drive ↗</a>
+              </div>
+            ` : ''}
+          `;
+        } else {
+          mediaHtml = `
+            <img src="${Security.sanitizeImageUrl(cleanUrl)}" alt="${Security.escapeHTML(g.title)}" class="w-full max-h-[65vh] object-contain rounded-2xl bg-slate-950" />
+          `;
+        }
+
         UI.openModal(g.title, `
           <div class="space-y-3">
-            <img src="${Security.sanitizeImageUrl(g.image)}" alt="${Security.escapeHTML(g.title)}" class="w-full max-h-[65vh] object-contain rounded-2xl bg-slate-950" />
+            ${mediaHtml}
             <div class="flex items-center justify-between text-xs text-slate-500">
               <span class="font-semibold text-tech-500">${Security.escapeHTML(g.category || 'Umum')}</span>
               <span>${Security.escapeHTML(g.date || '')}</span>
             </div>
             ${g.caption ? `<p class="text-sm text-slate-700 dark:text-slate-300">${Security.escapeHTML(g.caption)}</p>` : ''}
           </div>
-        `);
+        `, isVideo ? 'max-w-4xl' : 'max-w-3xl');
       },
 
       /* -------------------- ABOUT ME -------------------- */
@@ -2284,7 +1853,7 @@
                     <div class="flex gap-2">
                       <button onclick="Pages.openPortfolioDetail('${Security.escapeHTML(p.id)}')" class="flex-1 py-2 rounded-xl bg-navy-900 dark:bg-tech-600 text-white text-xs font-semibold">Lihat Detail</button>
                       ${Security.parseGoogleDrive(p.url)
-                        ? `<button onclick="UI.openDrivePreview('${Security.escapeHTML(p.url)}', '${Security.escapeHTML(p.title)}')" class="px-3 py-2 rounded-xl border border-tech-500/40 bg-tech-500/10 text-tech-600 dark:text-tech-400 text-xs font-semibold hover:bg-tech-500/20 flex items-center gap-1"><i data-lucide="hard-drive" class="w-3.5 h-3.5"></i> Pratinjau Drive</button>`
+                        ? `<button onclick="UI.openDrivePreview('${Security.escapeHTML(p.url)}', '${Security.escapeHTML(p.title)}')" class="px-3 py-2 rounded-xl border border-tech-500/40 bg-tech-500/10 text-tech-600 dark:text-tech-400 text-xs font-semibold hover:bg-tech-500/20 flex items-center gap-1"><i data-lucide="play-circle" class="w-3.5 h-3.5"></i> Putar / Pratinjau</button>`
                         : `<a href="${Security.sanitizeUrl(p.url)}" target="_blank" rel="noopener noreferrer" class="px-3 py-2 rounded-xl border border-slate-200 dark:border-navy-700 text-xs font-semibold hover:border-tech-500 flex items-center gap-1"><i data-lucide="external-link" class="w-3.5 h-3.5"></i> Buka</a>`
                       }
                     </div>
@@ -3131,19 +2700,23 @@
           return `
             <div class="glass-card rounded-2xl p-6 space-y-4 text-xs">
               <div>
-                <h3 class="font-display font-bold text-base">Tambah Foto ke Galeri Kegiatan</h3>
-                <p class="text-slate-500">Foto yang ditambahkan akan tampil pada bagian Galeri paling bawah di halaman utama.</p>
+                <h3 class="font-display font-bold text-base">Tambah Foto atau Video ke Galeri Kegiatan</h3>
+                <p class="text-slate-500">Mendukung upload foto dari perangkat maupun link <strong>Google Drive (Foto atau Video)</strong>. Jika memilih tipe <strong>Video</strong>, video akan otomatis terputar saat kartu galeri diklik.</p>
               </div>
               <form onsubmit="Admin.addGalleryItem(event)" class="space-y-3">
-                <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
-                  <input id="gal-title" required placeholder="Judul Foto / Kegiatan" class="md:col-span-2 px-3.5 py-2.5 rounded-xl border dark:bg-navy-950 dark:border-navy-700" />
-                  <input id="gal-cat" value="Pembelajaran" placeholder="Kategori (Pembelajaran / Olimpiade / Inovasi)" class="px-3.5 py-2.5 rounded-xl border dark:bg-navy-950 dark:border-navy-700" />
+                <div class="grid grid-cols-1 md:grid-cols-4 gap-3">
+                  <input id="gal-title" required placeholder="Judul Foto / Video Kegiatan" class="md:col-span-2 px-3.5 py-2.5 rounded-xl border dark:bg-navy-950 dark:border-navy-700" />
+                  <select id="gal-media-type" class="px-3.5 py-2.5 rounded-xl border dark:bg-navy-950 dark:border-navy-700 font-semibold">
+                    <option value="image">Tipe: Foto / Gambar</option>
+                    <option value="video">Tipe: Video (Google Drive / MP4)</option>
+                  </select>
+                  <input id="gal-cat" value="Pembelajaran" placeholder="Kategori (Pembelajaran / Video / OSN)" class="px-3.5 py-2.5 rounded-xl border dark:bg-navy-950 dark:border-navy-700" />
                 </div>
 
                 <div class="p-4 rounded-xl bg-slate-50 dark:bg-navy-950/70 border border-slate-200 dark:border-navy-800 space-y-3">
-                  <div class="font-bold text-navy-900 dark:text-white">Pilih Sumber Foto (Upload File atau Link URL)</div>
+                  <div class="font-bold text-navy-900 dark:text-white">Pilih Sumber Media (Link Google Drive Foto/Video, URL Langsung, atau Upload Foto)</div>
                   <div class="grid grid-cols-1 md:grid-cols-2 gap-3 items-center">
-                    <input id="gal-url" value="${Security.escapeHTML(preview && !preview.startsWith('data:') ? preview : '')}" oninput="Admin.onGalleryUrlInput(this.value)" placeholder="Tempel Link URL Foto (https://...)" class="px-3.5 py-2 rounded-xl border dark:bg-navy-900 dark:border-navy-700" />
+                    <input id="gal-url" value="${Security.escapeHTML(preview && !preview.startsWith('data:') ? preview : '')}" oninput="Admin.onGalleryUrlInput(this.value)" placeholder="Tempel Link Google Drive (https://drive.google.com/file/d/...)" class="px-3.5 py-2 rounded-xl border dark:bg-navy-900 dark:border-navy-700" />
                     <label class="px-4 py-2 rounded-xl bg-tech-500/15 text-tech-600 dark:text-tech-400 font-bold text-center cursor-pointer hover:bg-tech-500/25 transition-colors">
                       Upload Foto dari Perangkat (JPG/PNG/WebP, maks 3 MB)
                       <input type="file" accept="image/*" class="hidden" onchange="Admin.uploadGalleryImage(this)" />
@@ -3154,22 +2727,27 @@
 
                 <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
                   <input id="gal-date" type="date" value="${new Date().toISOString().slice(0, 10)}" class="px-3.5 py-2.5 rounded-xl border dark:bg-navy-950 dark:border-navy-700" />
-                  <input id="gal-caption" placeholder="Keterangan singkat foto (opsional)" class="md:col-span-2 px-3.5 py-2.5 rounded-xl border dark:bg-navy-950 dark:border-navy-700" />
+                  <input id="gal-caption" placeholder="Keterangan singkat foto/video (opsional)" class="md:col-span-2 px-3.5 py-2.5 rounded-xl border dark:bg-navy-950 dark:border-navy-700" />
                 </div>
 
-                <button type="submit" class="w-full py-2.5 rounded-xl bg-navy-900 dark:bg-tech-600 text-white font-bold">+ Tambahkan Foto ke Galeri</button>
+                <button type="submit" class="w-full py-2.5 rounded-xl bg-navy-900 dark:bg-tech-600 text-white font-bold">+ Tambahkan ke Galeri</button>
               </form>
             </div>
 
             <div class="glass-card rounded-2xl p-6 space-y-3 text-xs">
               <div class="flex items-center justify-between">
-                <h3 class="font-display font-bold text-base">Daftar Foto Galeri (${Store.gallery.length})</h3>
+                <h3 class="font-display font-bold text-base">Daftar Galeri Foto &amp; Video (${Store.gallery.length})</h3>
                 <button onclick="Router.navigate('gallery')" class="text-tech-500 font-bold hover:underline">Lihat Galeri di Beranda →</button>
               </div>
               <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-                ${Store.gallery.length ? Store.gallery.map((g, idx) => `
+                ${Store.gallery.length ? Store.gallery.map((g, idx) => {
+                  const isVid = Security.isVideoUrl(g.image, g.mediaType);
+                  return `
                   <div class="p-3 rounded-xl bg-slate-50 dark:bg-navy-950/60 border border-slate-200 dark:border-navy-800 space-y-2.5 flex flex-col">
-                    <img src="${Security.sanitizeImageUrl(g.image)}" alt="${Security.escapeHTML(g.title)}" class="w-full h-36 object-cover rounded-lg" />
+                    <div class="relative">
+                      <img src="${Security.sanitizeImageUrl(g.image)}" alt="${Security.escapeHTML(g.title)}" class="w-full h-36 object-cover rounded-lg" />
+                      ${isVid ? `<span class="absolute top-2 left-2 px-2 py-0.5 rounded bg-navy-950/85 text-white text-[10px] font-bold">VIDEO</span>` : ''}
+                    </div>
                     <div class="flex-1">
                       <div class="font-bold text-navy-900 dark:text-white line-clamp-1">${Security.escapeHTML(g.title)}</div>
                       <div class="text-[11px] text-slate-400">${Security.escapeHTML(g.category || 'Umum')} &bull; ${Security.escapeHTML(g.date || '')}</div>
@@ -3183,7 +2761,8 @@
                       <button onclick="Admin.deleteGalleryItem('${Security.escapeHTML(g.id)}')" class="px-2.5 py-1 rounded bg-rose-500/15 text-rose-600 font-bold">Hapus</button>
                     </div>
                   </div>
-                `).join('') : '<p class="text-slate-400 col-span-full text-center py-6">Belum ada foto di galeri.</p>'}
+                `;
+                }).join('') : '<p class="text-slate-400 col-span-full text-center py-6">Belum ada foto atau video di galeri.</p>'}
               </div>
             </div>
           `;
@@ -3916,6 +3495,7 @@
         e.preventDefault();
         if (!Security.requireAuth()) return;
         const title = document.getElementById('gal-title').value.trim();
+        const mediaType = document.getElementById('gal-media-type')?.value || 'image';
         const category = document.getElementById('gal-cat').value.trim() || 'Umum';
         const date = document.getElementById('gal-date').value || new Date().toISOString().slice(0, 10);
         const caption = document.getElementById('gal-caption').value.trim();
@@ -3923,13 +3503,14 @@
         const image = Pages.state.tempGalleryImage || urlInput;
 
         if (!image) {
-          UI.toast('Silakan unggah foto atau masukkan link URL gambar terlebih dahulu.', 'error');
+          UI.toast('Silakan unggah foto atau masukkan link Google Drive / URL terlebih dahulu.', 'error');
           return;
         }
 
         Store.gallery.unshift({
           id: 'gal-' + Date.now(),
           title,
+          mediaType,
           category,
           date,
           caption,
@@ -3937,8 +3518,8 @@
         });
         Pages.state.tempGalleryImage = '';
         Store.save();
-        Store.logActivity('Foto galeri baru ditambahkan: ' + title);
-        UI.toast('Foto berhasil ditambahkan ke Galeri!', 'success');
+        Store.logActivity(`${mediaType === 'video' ? 'Video' : 'Foto'} galeri baru ditambahkan: ` + title);
+        UI.toast(`${mediaType === 'video' ? 'Video' : 'Foto'} berhasil ditambahkan ke Galeri!`, 'success');
         Router.render();
       },
 
