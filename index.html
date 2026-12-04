@@ -182,7 +182,7 @@
             <span class="hidden md:inline">Cari...</span>
           </button>
 
-          <!-- Notification Button -->
+          <!-- Notification Button (Click to open, click anywhere outside to auto-close) -->
           <div id="notif-wrapper" class="relative">
             <button id="notif-btn" onclick="UI.toggleNotifications(event)" title="Notifikasi" aria-haspopup="true" aria-expanded="false" class="p-2.5 rounded-xl hover:bg-slate-100 dark:hover:bg-navy-800 text-slate-600 dark:text-slate-300 relative transition-colors">
               <i data-lucide="bell" class="w-4 h-4"></i>
@@ -197,7 +197,7 @@
             </div>
           </div>
 
-          <!-- Theme Switcher -->
+          <!-- Theme Switcher (Light / Dark / System) -->
           <button onclick="ThemeManager.cycle()" id="theme-btn" title="Ubah Mode (Light / Dark / System)" class="p-2.5 rounded-xl hover:bg-slate-100 dark:hover:bg-navy-800 text-slate-600 dark:text-slate-300 transition-colors flex items-center gap-1">
             <i data-lucide="sun-moon" class="w-4 h-4"></i>
             <span id="theme-label" class="hidden xl:inline text-xs font-medium">System</span>
@@ -250,7 +250,7 @@
       </div>
       <div class="border-t border-slate-200 dark:border-navy-800 mt-8 pt-6 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-600 dark:text-slate-300">
         <p>&copy; <span id="year-now">2026</span> <strong id="footer-owner-name" class="text-slate-900 dark:text-white">Darmawan, S.Pd., M.Si.</strong> — Wawanphysics.</p>
-        <p class="flex items-center gap-1.5 italic font-medium text-slate-700 dark:text-slate-200">Jadikanlah niat setiap kegiatan mengajarmu sebagai ibadah</p>
+        <p class="flex items-center gap-1.5 italic font-medium text-slate-700 dark:text-slate-200">jadikanlah niat setiap kegiatan mengajarmu sebagai ibadah</p>
       </div>
     </div>
   </footer>
@@ -314,7 +314,7 @@
      */
 
     /* -------------------------------------------------------------------------
-     * 1. SECURITY, YOUTUBE, GOOGLE DRIVE & SANITIZATION MODULE
+     * 1. SECURITY, SANITIZATION & MEDIA PARSER MODULE (GOOGLE DRIVE & YOUTUBE)
      * ------------------------------------------------------------------------- */
     const Security = {
       async sha256(text) {
@@ -356,81 +356,79 @@
         return '#';
       },
 
+      /**
+       * Membaca dan mengurai berbagai format link YouTube:
+       * - https://www.youtube.com/watch?v=VIDEO_ID
+       * - https://youtu.be/VIDEO_ID
+       * - https://www.youtube.com/shorts/VIDEO_ID
+       * - https://www.youtube.com/embed/VIDEO_ID
+       * - https://www.youtube.com/live/VIDEO_ID
+       * - https://m.youtube.com/watch?v=VIDEO_ID
+       */
       parseYouTube(url) {
         if (!url) return null;
         const trimmed = String(url).trim().replace(/#video$/i, '');
-        if (!/(youtube\.com|youtu\.be)/i.test(trimmed)) return null;
+        if (!/(youtube\.com|youtu\.be|youtube-nocookie\.com)/i.test(trimmed)) return null;
 
-        let videoId = null;
-        let isShort = false;
+        let id = '';
+        let isShorts = false;
+        let startSeconds = 0;
 
         try {
-          const u = new URL(trimmed.startsWith('http') ? trimmed : 'https://' + trimmed);
-          const host = u.hostname.replace(/^www\./i, '').toLowerCase();
+          const parsedUrl = new URL(trimmed.startsWith('http') ? trimmed : 'https://' + trimmed);
+          const host = parsedUrl.hostname.toLowerCase();
+          const pathParts = parsedUrl.pathname.split('/').filter(Boolean);
 
-          if (host === 'youtu.be') {
-            videoId = u.pathname.split('/').filter(Boolean)[0] || null;
-          } else if (host.endsWith('youtube.com')) {
-            if (u.pathname === '/watch') {
-              videoId = u.searchParams.get('v');
-            } else if (u.pathname.startsWith('/embed/')) {
-              videoId = u.pathname.split('/')[2] || null;
-            } else if (u.pathname.startsWith('/shorts/')) {
-              videoId = u.pathname.split('/')[2] || null;
-              isShort = true;
-            } else if (u.pathname.startsWith('/live/')) {
-              videoId = u.pathname.split('/')[2] || null;
-            } else if (u.pathname.startsWith('/v/')) {
-              videoId = u.pathname.split('/')[2] || null;
+          // Parsing parameter waktu mulai (?t=90 atau ?t=1m30s atau ?start=90)
+          const rawStart = parsedUrl.searchParams.get('t') || parsedUrl.searchParams.get('start') || '';
+          if (rawStart) {
+            if (/^\d+$/.test(rawStart)) {
+              startSeconds = parseInt(rawStart, 10);
+            } else {
+              const h = (rawStart.match(/(\d+)h/i) || [])[1] || 0;
+              const m = (rawStart.match(/(\d+)m/i) || [])[1] || 0;
+              const s = (rawStart.match(/(\d+)s/i) || [])[1] || 0;
+              startSeconds = Number(h) * 3600 + Number(m) * 60 + Number(s);
             }
           }
 
-          if (videoId && /^[a-zA-Z0-9_-]{11}$/.test(videoId)) {
-            let startSec = 0;
-            const tParam = u.searchParams.get('t') || u.searchParams.get('start');
-            if (tParam) {
-              if (/^\d+$/.test(tParam)) {
-                startSec = parseInt(tParam, 10);
-              } else {
-                const h = tParam.match(/(\d+)h/);
-                const m = tParam.match(/(\d+)m/);
-                const s = tParam.match(/(\d+)s/);
-                startSec = (h ? parseInt(h[1], 10) * 3600 : 0) +
-                           (m ? parseInt(m[1], 10) * 60 : 0) +
-                           (s ? parseInt(s[1], 10) : 0);
-              }
-            }
-
-            const startQuery = startSec > 0 ? `&start=${startSec}` : '';
-            return {
-              id: videoId,
-              isShort,
-              label: isShort ? 'YouTube Shorts' : 'Video YouTube',
-              thumbnailUrl: `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
-              maxResThumbnailUrl: `https://i.ytimg.com/vi/${videoId}/maxresdefault.jpg`,
-              embedUrl: `https://www.youtube.com/embed/${videoId}?autoplay=1&rel=0${startQuery}`,
-              embedNoAutoplayUrl: `https://www.youtube.com/embed/${videoId}?rel=0${startQuery}`,
-              openUrl: `https://www.youtube.com/watch?v=${videoId}${startSec > 0 ? '&t=' + startSec + 's' : ''}`
-            };
+          if (host.includes('youtu.be') && pathParts[0]) {
+            id = pathParts[0];
+          } else if (parsedUrl.searchParams.get('v')) {
+            id = parsedUrl.searchParams.get('v');
+          } else if (pathParts[0] === 'embed' && pathParts[1]) {
+            id = pathParts[1];
+          } else if (pathParts[0] === 'shorts' && pathParts[1]) {
+            id = pathParts[1];
+            isShorts = true;
+          } else if (pathParts[0] === 'live' && pathParts[1]) {
+            id = pathParts[1];
+          } else if (pathParts[0] === 'v' && pathParts[1]) {
+            id = pathParts[1];
           }
-        } catch (e) {
-          const fallbackMatch = trimmed.match(/(?:youtube\.com\/(?:watch\?v=|embed\/|shorts\/|live\/|v\/)|youtu\.be\/)([a-zA-Z0-9_-]{11})/);
-          if (fallbackMatch) {
-            const id = fallbackMatch[1];
-            return {
-              id,
-              isShort: /\/shorts\//i.test(trimmed),
-              label: 'Video YouTube',
-              thumbnailUrl: `https://i.ytimg.com/vi/${id}/hqdefault.jpg`,
-              maxResThumbnailUrl: `https://i.ytimg.com/vi/${id}/maxresdefault.jpg`,
-              embedUrl: `https://www.youtube.com/embed/${id}?autoplay=1&rel=0`,
-              embedNoAutoplayUrl: `https://www.youtube.com/embed/${id}?rel=0`,
-              openUrl: `https://www.youtube.com/watch?v=${id}`
-            };
+        } catch (err) {
+          // Fallback regex jika URL tidak standar
+          const match = trimmed.match(/(?:youtube\.com\/(?:watch\?.*v=|embed\/|shorts\/|live\/|v\/)|youtu\.be\/)([a-zA-Z0-9_-]{11})/i);
+          if (match) {
+            id = match[1];
+            isShorts = /\/shorts\//i.test(trimmed);
           }
         }
 
-        return null;
+        // Validasi format standar ID video YouTube (11 karakter)
+        if (!id || !/^[a-zA-Z0-9_-]{11}$/.test(id)) return null;
+
+        const startParam = startSeconds > 0 ? `&start=${startSeconds}` : '';
+        return {
+          id,
+          kind: isShorts ? 'shorts' : 'video',
+          label: isShorts ? 'YouTube Shorts' : 'Video YouTube',
+          thumbnailUrl: `https://img.youtube.com/vi/${id}/hqdefault.jpg`,
+          maxResThumbnailUrl: `https://img.youtube.com/vi/${id}/maxresdefault.jpg`,
+          embedUrl: `https://www.youtube.com/embed/${id}?rel=0&modestbranding=1${startParam}`,
+          autoplayEmbedUrl: `https://www.youtube.com/embed/${id}?autoplay=1&rel=0&modestbranding=1${startParam}`,
+          openUrl: isShorts ? `https://www.youtube.com/shorts/${id}` : `https://www.youtube.com/watch?v=${id}${startSeconds > 0 ? `&t=${startSeconds}s` : ''}`
+        };
       },
 
       parseGoogleDrive(url) {
@@ -438,6 +436,7 @@
         const trimmed = String(url).trim();
         if (!/drive\.google\.com|docs\.google\.com/i.test(trimmed)) return null;
 
+        // Deteksi Folder Google Drive
         const folderMatch = trimmed.match(/\/folders\/([a-zA-Z0-9_-]+)/);
         if (folderMatch) {
           const id = folderMatch[1];
@@ -451,6 +450,7 @@
           };
         }
 
+        // Deteksi Google Docs / Sheets / Slides
         const docMatch = trimmed.match(/docs\.google\.com\/(document|spreadsheets|presentation)\/d\/([a-zA-Z0-9_-]+)/);
         if (docMatch) {
           const docType = docMatch[1];
@@ -470,6 +470,7 @@
           };
         }
 
+        // Deteksi File Google Drive umum (/file/d/ID, ?id=ID, /d/ID)
         const fileMatch = trimmed.match(/\/file\/d\/([a-zA-Z0-9_-]+)/)
           || trimmed.match(/[?&]id=([a-zA-Z0-9_-]+)/)
           || trimmed.match(/\/d\/([a-zA-Z0-9_-]+)/);
@@ -499,15 +500,17 @@
         return /\.(mp4|webm|ogg|mov)(\?.*)?$/i.test(trimmed) || /#video$/i.test(trimmed);
       },
 
-      buildAutoplayVideoHTML(rawUrl, fallbackTitle = 'Video Pembelajaran') {
+      buildAutoplayVideoHTML(rawUrl, fallbackTitle = 'Video Pembelajaran', autoplay = true) {
         const cleanUrl = String(rawUrl || '').trim().replace(/#video$/i, '');
 
+        // 1. Pemutar Video YouTube
         const yt = this.parseYouTube(cleanUrl);
         if (yt) {
+          const src = autoplay ? yt.autoplayEmbedUrl : yt.embedUrl;
           return `
-            <div class="relative w-full aspect-video max-h-[70vh] rounded-2xl overflow-hidden bg-slate-950 border border-slate-800 shadow-xl">
+            <div class="relative w-full aspect-video max-h-[70vh] rounded-2xl overflow-hidden bg-slate-950 border border-slate-800 shadow-lg">
               <iframe
-                src="${this.sanitizeUrl(yt.embedUrl)}"
+                src="${this.sanitizeUrl(src)}"
                 title="${this.escapeHTML(fallbackTitle)}"
                 class="w-full h-full border-0"
                 allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
@@ -518,6 +521,7 @@
           `;
         }
 
+        // 2. Pemutar Video Google Drive
         const gd = this.parseGoogleDrive(cleanUrl);
         if (gd) {
           const autoPreviewUrl = `https://drive.google.com/file/d/${gd.id}/preview?autoplay=1&mute=1`;
@@ -552,6 +556,7 @@
           `;
         }
 
+        // 3. Pemutar Video MP4 / WebM Langsung
         return `
           <div class="relative w-full aspect-video max-h-[70vh] rounded-2xl overflow-hidden bg-slate-950 border border-slate-800">
             <video
@@ -572,15 +577,18 @@
         if (!url) return 'https://placehold.co/800x400/102a43/38bdf8?text=Wawanphysics';
         const trimmed = String(url).trim().replace(/#video$/i, '');
 
+        // Otomatis ambil thumbnail jika URL berasal dari YouTube
         const yt = this.parseYouTube(trimmed);
         if (yt) {
           return yt.thumbnailUrl;
         }
 
+        // Otomatis ambil thumbnail jika URL berasal dari Google Drive
         const gdrive = this.parseGoogleDrive(trimmed);
         if (gdrive) {
           return gdrive.thumbnailUrl || gdrive.directImageUrl;
         }
+
         if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
           return trimmed;
         }
@@ -665,7 +673,7 @@
     const DefaultData = {
       auth: {
         username: 'admin',
-        passwordHash: ''
+        passwordHash: '' // Kosong berarti default password 'darmawan2026' hingga diubah Admin
       },
       profile: {
         name: 'Darmawan, S.Pd., M.Si.',
@@ -676,7 +684,7 @@
         avatar: 'https://placehold.co/400x400/102a43/38bdf8?text=Darmawan',
         shortBio: 'Pendidik Fisika dan Matematika di SMAIT Buahati Islamic School Mamuju yang berfokus pada pengembangan media pembelajaran interaktif, simulasi sains berbasis web, dan pembinaan riset serta olimpiade siswa.',
         philosophy: 'Fisika dan matematika bukan sekadar deretan rumus, melainkan bahasa keteraturan alam semesta yang menuntun akal untuk bertafakur.',
-        motto: 'Jadikanlah niat setiap kegiatan mengajarmu sebagai ibadah',
+        motto: 'jadikanlah niat setiap kegiatan mengajarmu sebagai ibadah',
         showVision: true,
         showMission: true,
         vision: 'Mewujudkan ekosistem pembelajaran Fisika dan Matematika yang kontekstual, kolaboratif, berbasis teknologi interaktif, dan berlandaskan nilai-nilai Islami.',
@@ -819,7 +827,7 @@
         { id: 'quizgen', name: 'Generator Soal Latihan', desc: 'Buat soal latihan Fisika & Matematika acak lengkap dengan pembahasan.', icon: 'sparkles', type: 'builtin', btnLabel: 'Buat Soal', active: true, order: 4 },
         { id: 'notes', name: 'Digital Notebook', desc: 'Catat ide penelitian, rumus penting, dan agenda mengajar harian.', icon: 'notebook-pen', type: 'builtin', btnLabel: 'Buka Catatan', active: true, order: 5 },
         { id: 'todos', name: 'To-Do & Jadwal', desc: 'Kelola daftar tugas kelas, koreksi ujian, dan target proyek.', icon: 'check-square', type: 'builtin', btnLabel: 'Kelola Tugas', active: true, order: 6 },
-        { id: 'links', name: 'Link Penting', desc: 'Simpan pintasan ke PhET, GeoGebra, YouTube, Google Drive materi, dan referensi.', icon: 'bookmark', type: 'builtin', btnLabel: 'Buka Daftar Link', active: true, order: 7 },
+        { id: 'links', name: 'Link Penting', desc: 'Simpan pintasan ke PhET, GeoGebra, YouTube materi, Google Drive, dan referensi.', icon: 'bookmark', type: 'builtin', btnLabel: 'Buka Daftar Link', active: true, order: 7 },
         { id: 'ai', name: 'AI Learning Assistant', desc: 'Asisten tanya-jawab konsep Fisika & Matematika secara cepat.', icon: 'bot', type: 'builtin', btnLabel: 'Tanya Asisten', active: true, order: 8 }
       ],
       workspace: {
@@ -968,8 +976,8 @@
      * 3. SUPABASE BACKGROUND SYNC MODULE
      * ------------------------------------------------------------------------- */
     const SupabaseSync = {
-      URL: (window.ENV && window.ENV.NEXT_PUBLIC_SUPABASE_URL) || 'https://uvxbqysohiooycbgpsgx.supabase.co',
-      ANON_KEY: (window.ENV && window.ENV.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY) || 'sb_publishable_9bSo0w3DMmXJPfLpvOs90w_AnpNO6nH',
+      URL: 'https://uvxbqysohiooycbgpsgx.supabase.co',
+      ANON_KEY: 'sb_publishable_9bSo0w3DMmXJPfLpvOs90w_AnpNO6nH',
       client: null,
 
       isConfigured() {
@@ -1308,22 +1316,11 @@
       },
 
       openYouTubePreview(url, title = 'Pemutar Video YouTube') {
-        const yt = Security.parseYouTube(url);
-        if (!yt) {
+        if (typeof Pages !== 'undefined' && typeof Pages.openYouTubePreview === 'function') {
+          Pages.openYouTubePreview(url, title);
+        } else {
           window.open(Security.sanitizeUrl(url), '_blank', 'noopener,noreferrer');
-          return;
         }
-        this.openModal(title, `
-          <div class="space-y-3">
-            ${Security.buildAutoplayVideoHTML(url, title)}
-            <div class="flex items-center justify-between text-xs text-slate-500">
-              <span class="flex items-center gap-1.5 text-rose-600 dark:text-rose-400 font-semibold">
-                <i data-lucide="youtube" class="w-4 h-4"></i> ${Security.escapeHTML(yt.label)}
-              </span>
-              <a href="${Security.sanitizeUrl(yt.openUrl)}" target="_blank" rel="noopener noreferrer" class="text-tech-500 font-bold hover:underline">Buka di YouTube ↗</a>
-            </div>
-          </div>
-        `, 'max-w-4xl');
       },
 
       openDrivePreview(url, title = 'Pratinjau Google Drive') {
@@ -1408,7 +1405,7 @@
             return `<li><button onclick="CommandPalette.open()" class="hover:text-tech-500 transition-colors flex items-center gap-1.5"><i data-lucide="${Security.escapeHTML(item.icon || 'search')}" class="w-3.5 h-3.5 text-tech-500"></i><span>${Security.escapeHTML(item.label)}</span></button></li>`;
           }
           if (Security.parseYouTube(item.target)) {
-            return `<li><button onclick="UI.openYouTubePreview('${Security.escapeHTML(item.target)}', '${Security.escapeHTML(item.label)}')" class="hover:text-tech-500 transition-colors flex items-center gap-1.5"><i data-lucide="youtube" class="w-3.5 h-3.5 text-rose-500"></i><span>${Security.escapeHTML(item.label)}</span></button></li>`;
+            return `<li><button onclick="UI.openYouTubePreview('${Security.escapeHTML(item.target)}', '${Security.escapeHTML(item.label)}')" class="hover:text-rose-500 transition-colors flex items-center gap-1.5"><i data-lucide="youtube" class="w-3.5 h-3.5 text-rose-500"></i><span>${Security.escapeHTML(item.label)}</span></button></li>`;
           }
           return `<li><a href="${Security.sanitizeUrl(item.target)}" target="_blank" rel="noopener noreferrer" class="hover:text-tech-500 transition-colors flex items-center gap-1.5"><i data-lucide="${Security.escapeHTML(item.icon || 'external-link')}" class="w-3.5 h-3.5 text-tech-500"></i><span>${Security.escapeHTML(item.label)}</span></a></li>`;
         };
@@ -1449,10 +1446,6 @@
         });
         Store.articles.filter(a => a.status === 'Published').forEach(a => {
           items.push({ type: 'Artikel', title: a.title, sub: a.category, icon: 'book-open', action: () => { this.close(); Pages.openArticleReader(a.id); } });
-        });
-        Store.gallery.forEach(g => {
-          const isYt = Boolean(Security.parseYouTube(g.image));
-          items.push({ type: isYt ? 'YouTube' : 'Galeri', title: g.title, sub: g.category || 'Galeri', icon: isYt ? 'youtube' : 'image', action: () => { this.close(); Pages.openGalleryLightbox(g.id); } });
         });
         Store.portfolio.forEach(p => {
           items.push({ type: 'Proyek', title: p.title, sub: p.category, icon: 'briefcase', action: () => { this.close(); Pages.openPortfolioDetail(p.id); } });
@@ -1627,26 +1620,20 @@
 
             ${filtered.length ? `
               <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-                ${filtered.map(a => {
-                  const isYtCover = Boolean(Security.parseYouTube(a.cover));
-                  return `
-                    <article class="glass-card rounded-2xl overflow-hidden flex flex-col">
-                      <div class="relative h-44 bg-slate-900">
-                        <img src="${Security.sanitizeImageUrl(a.cover)}" alt="${Security.escapeHTML(a.title)}" class="w-full h-full object-cover" />
-                        ${isYtCover ? `<span class="absolute top-2.5 left-2.5 px-2.5 py-0.5 rounded-full bg-rose-600 text-white text-[10px] font-bold flex items-center gap-1"><i data-lucide="youtube" class="w-3 h-3"></i> VIDEO</span>` : ''}
+                ${filtered.map(a => `
+                  <article class="glass-card rounded-2xl overflow-hidden flex flex-col">
+                    <img src="${Security.sanitizeImageUrl(a.cover)}" alt="${Security.escapeHTML(a.title)}" class="w-full h-44 object-cover" />
+                    <div class="p-5 flex-1 flex flex-col">
+                      <div class="flex items-center justify-between text-[11px] mb-2">
+                        <span class="px-2.5 py-0.5 rounded-full bg-tech-500/15 text-tech-600 dark:text-tech-400 font-semibold">${Security.escapeHTML(a.category)}</span>
+                        <span class="text-slate-400">${Security.escapeHTML(a.date)}</span>
                       </div>
-                      <div class="p-5 flex-1 flex flex-col">
-                        <div class="flex items-center justify-between text-[11px] mb-2">
-                          <span class="px-2.5 py-0.5 rounded-full bg-tech-500/15 text-tech-600 dark:text-tech-400 font-semibold">${Security.escapeHTML(a.category)}</span>
-                          <span class="text-slate-400">${Security.escapeHTML(a.date)}</span>
-                        </div>
-                        <h3 class="font-display font-bold text-base text-navy-900 dark:text-white mb-2 line-clamp-2">${Security.escapeHTML(a.title)}</h3>
-                        <p class="text-xs text-slate-600 dark:text-slate-300 flex-1 mb-4 line-clamp-3">${Security.escapeHTML(a.excerpt)}</p>
-                        <button onclick="Pages.openArticleReader('${Security.escapeHTML(a.id)}')" class="w-full py-2.5 rounded-xl bg-navy-900 dark:bg-tech-600 hover:bg-navy-800 text-white text-xs font-bold transition-colors">Baca Selengkapnya</button>
-                      </div>
-                    </article>
-                  `;
-                }).join('')}
+                      <h3 class="font-display font-bold text-base text-navy-900 dark:text-white mb-2 line-clamp-2">${Security.escapeHTML(a.title)}</h3>
+                      <p class="text-xs text-slate-600 dark:text-slate-300 flex-1 mb-4 line-clamp-3">${Security.escapeHTML(a.excerpt)}</p>
+                      <button onclick="Pages.openArticleReader('${Security.escapeHTML(a.id)}')" class="w-full py-2.5 rounded-xl bg-navy-900 dark:bg-tech-600 hover:bg-navy-800 text-white text-xs font-bold transition-colors">Baca Selengkapnya</button>
+                    </div>
+                  </article>
+                `).join('')}
               </div>
             ` : '<p class="text-center text-xs text-slate-400 py-8">Belum ada artikel pada kategori ini.</p>'}
           </div>
@@ -1668,43 +1655,40 @@
         a.views = (a.views || 0) + 1;
         Store.save(true);
 
-        const ytCover = Security.parseYouTube(a.cover);
-        const coverHtml = ytCover
-          ? Security.buildAutoplayVideoHTML(a.cover, a.title)
-          : `<img src="${Security.sanitizeImageUrl(a.cover)}" alt="${Security.escapeHTML(a.title)}" class="w-full h-56 object-cover rounded-2xl" />`;
-
         const paragraphs = String(a.content || '').split('\n').map(line => {
           const trimmed = line.trim();
           if (!trimmed) return '';
           if (trimmed.startsWith('## ')) {
             return `<h3 class="font-display font-bold text-lg text-navy-900 dark:text-white pt-3">${Security.escapeHTML(trimmed.slice(3))}</h3>`;
           }
-          const ytTagMatch = trimmed.match(/^\[\[YT:([^|\]]+)(?:\|([^\]]*))?\]\]$/);
+
+          // Dukungan tag [[YT:url|keterangan]] atau [[VIDEO:url|keterangan]]
+          const ytTagMatch = trimmed.match(/^\[\[(?:YT|YOUTUBE|VIDEO):([^|\]]+)(?:\|([^\]]*))?\]\]$/i);
           if (ytTagMatch) {
-            const ytUrl = ytTagMatch[1].trim();
+            const mediaUrl = ytTagMatch[1].trim();
             const caption = ytTagMatch[2] || '';
-            const ytObj = Security.parseYouTube(ytUrl);
-            if (ytObj) {
-              return `
-                <figure class="my-4 space-y-1.5">
-                  <div class="relative w-full aspect-video rounded-2xl overflow-hidden bg-slate-950 border border-slate-200 dark:border-navy-800">
-                    <iframe src="${Security.sanitizeUrl(ytObj.embedNoAutoplayUrl)}" title="${Security.escapeHTML(caption || a.title)}" class="w-full h-full border-0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen loading="lazy"></iframe>
-                  </div>
-                  ${caption ? `<figcaption class="text-center text-xs text-slate-500">${Security.escapeHTML(caption)}</figcaption>` : ''}
-                </figure>
-              `;
-            }
+            return `
+              <figure class="my-4 space-y-1.5">
+                ${Security.buildAutoplayVideoHTML(mediaUrl, caption || a.title, false)}
+                ${caption ? `<figcaption class="text-center text-xs text-slate-500">${Security.escapeHTML(caption)}</figcaption>` : ''}
+              </figure>
+            `;
           }
-          if (/^https?:\/\/\S+$/i.test(trimmed)) {
-            const inlineYt = Security.parseYouTube(trimmed);
-            if (inlineYt) {
-              return `
-                <div class="my-4 w-full aspect-video rounded-2xl overflow-hidden bg-slate-950 border border-slate-200 dark:border-navy-800">
-                  <iframe src="${Security.sanitizeUrl(inlineYt.embedNoAutoplayUrl)}" title="${Security.escapeHTML(a.title)}" class="w-full h-full border-0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen loading="lazy"></iframe>
-                </div>
-              `;
-            }
+
+          // Dukungan otomatis jika satu baris hanya berisi link YouTube langsung
+          if (/^https?:\/\/\S+$/i.test(trimmed) && Security.parseYouTube(trimmed)) {
+            const yt = Security.parseYouTube(trimmed);
+            return `
+              <figure class="my-4 space-y-1.5">
+                ${Security.buildAutoplayVideoHTML(trimmed, a.title, false)}
+                <figcaption class="flex items-center justify-between text-[11px] text-slate-500 px-1">
+                  <span>${Security.escapeHTML(yt.label)}</span>
+                  <a href="${Security.sanitizeUrl(yt.openUrl)}" target="_blank" rel="noopener noreferrer" class="text-rose-500 font-bold hover:underline">Tonton di YouTube ↗</a>
+                </figcaption>
+              </figure>
+            `;
           }
+
           const imgMatch = trimmed.match(/^\[\[IMG:([^|\]]+)(?:\|([^\]]*))?\]\]$/);
           if (imgMatch) {
             const key = imgMatch[1].trim();
@@ -1720,9 +1704,15 @@
           return `<p class="text-sm text-slate-700 dark:text-slate-300 leading-relaxed">${Security.escapeHTML(trimmed)}</p>`;
         }).join('');
 
+        // Jika cover artikel berupa link YouTube, tampilkan pemutar YouTube di bagian atas artikel
+        const coverYt = Security.parseYouTube(a.cover);
+        const headerMediaHtml = coverYt
+          ? Security.buildAutoplayVideoHTML(a.cover, a.title, false)
+          : `<img src="${Security.sanitizeImageUrl(a.cover)}" alt="${Security.escapeHTML(a.title)}" class="w-full h-56 object-cover rounded-2xl" />`;
+
         UI.openModal(a.title, `
           <div class="space-y-4">
-            ${coverHtml}
+            ${headerMediaHtml}
             <div class="flex flex-wrap items-center gap-2 text-xs text-slate-500">
               <span class="px-2.5 py-0.5 rounded-full bg-tech-500/15 text-tech-600 dark:text-tech-400 font-semibold">${Security.escapeHTML(a.category)}</span>
               <span>${Security.escapeHTML(a.date)}</span>
@@ -1766,7 +1756,7 @@
                               <i data-lucide="play" class="w-5 h-5 fill-current ml-0.5"></i>
                             </div>
                           </div>
-                          <span class="absolute top-2.5 left-2.5 px-2.5 py-0.5 rounded-full ${yt ? 'bg-rose-600' : 'bg-navy-950/80'} text-white text-[10px] font-bold tracking-wider flex items-center gap-1">
+                          <span class="absolute top-2.5 left-2.5 px-2.5 py-0.5 rounded-full ${yt ? 'bg-rose-600/95' : 'bg-navy-950/80'} text-white text-[10px] font-bold tracking-wider flex items-center gap-1">
                             ${yt ? '<i data-lucide="youtube" class="w-3 h-3"></i> YOUTUBE' : 'VIDEO'}
                           </span>
                         ` : ''}
@@ -1786,6 +1776,25 @@
             ` : '<p class="text-center text-xs text-slate-400 py-8">Belum ada foto atau video pada kategori ini.</p>'}
           </div>
         `;
+      },
+
+      openYouTubePreview(url, title = 'Pemutar Video YouTube') {
+        const yt = Security.parseYouTube(url);
+        if (!yt) {
+          window.open(Security.sanitizeUrl(url), '_blank', 'noopener,noreferrer');
+          return;
+        }
+        UI.openModal(title, `
+          <div class="space-y-3">
+            ${Security.buildAutoplayVideoHTML(url, title, true)}
+            <div class="flex items-center justify-between text-xs text-slate-500">
+              <span class="flex items-center gap-1.5 font-semibold text-rose-500">
+                <i data-lucide="youtube" class="w-4 h-4"></i> ${Security.escapeHTML(yt.label)}
+              </span>
+              <a href="${Security.sanitizeUrl(yt.openUrl)}" target="_blank" rel="noopener noreferrer" class="text-rose-500 font-bold hover:underline">Tonton di YouTube ↗</a>
+            </div>
+          </div>
+        `, 'max-w-4xl');
       },
 
       openDrivePreview(url, title = 'Pratinjau Google Drive') {
@@ -1830,11 +1839,11 @@
         let mediaHtml = '';
         if (isVideo) {
           mediaHtml = `
-            ${Security.buildAutoplayVideoHTML(cleanUrl, g.title)}
+            ${Security.buildAutoplayVideoHTML(cleanUrl, g.title, true)}
             ${yt ? `
               <div class="flex items-center justify-between text-[11px] text-slate-500">
-                <span class="flex items-center gap-1 text-rose-600 dark:text-rose-400 font-semibold"><i data-lucide="youtube" class="w-3.5 h-3.5"></i> ${Security.escapeHTML(yt.label)}</span>
-                <a href="${Security.sanitizeUrl(yt.openUrl)}" target="_blank" rel="noopener noreferrer" class="text-tech-500 font-bold hover:underline">Buka di YouTube ↗</a>
+                <span class="flex items-center gap-1.5 text-rose-500 font-semibold"><i data-lucide="youtube" class="w-3.5 h-3.5"></i> ${Security.escapeHTML(yt.label)}</span>
+                <a href="${Security.sanitizeUrl(yt.openUrl)}" target="_blank" rel="noopener noreferrer" class="text-rose-500 font-bold hover:underline">Tonton di YouTube ↗</a>
               </div>
             ` : gd ? `
               <div class="flex items-center justify-between text-[11px] text-slate-500">
@@ -1976,7 +1985,7 @@
         Router.render();
       },
 
-      /* -------------------- PROYEK -------------------- */
+      /* -------------------- PROYEK (EX-PORTFOLIO) -------------------- */
       portfolio() {
         const categories = ['Semua', ...new Set(Store.portfolio.map(p => p.category))];
         const q = this.state.pfSearch.toLowerCase();
@@ -2008,9 +2017,9 @@
 
             <div class="${this.state.pfView==='grid' ? 'grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6' : 'space-y-4'}">
               ${filtered.map(p => {
-                const isYt = Boolean(Security.parseYouTube(p.url));
-                const isGd = Boolean(Security.parseGoogleDrive(p.url));
-                const thumbSrc = (p.thumb && !p.thumb.includes('placehold.co')) ? p.thumb : (isYt ? p.url : p.thumb);
+                const yt = Security.parseYouTube(p.url);
+                const gd = Security.parseGoogleDrive(p.url);
+                const thumbSrc = (p.thumb && !p.thumb.includes('placehold.co')) ? p.thumb : (yt ? yt.thumbnailUrl : p.thumb);
                 return `
                   <div class="glass-card rounded-2xl overflow-hidden flex ${this.state.pfView==='list' ? 'flex-col sm:flex-row' : 'flex-col'}">
                     <img src="${Security.sanitizeImageUrl(thumbSrc)}" alt="${Security.escapeHTML(p.title)}" class="${this.state.pfView==='list' ? 'w-full sm:w-56 h-44 sm:h-auto' : 'w-full h-44'} object-cover" />
@@ -2026,10 +2035,10 @@
                       </div>
                       <div class="flex gap-2">
                         <button onclick="Pages.openPortfolioDetail('${Security.escapeHTML(p.id)}')" class="flex-1 py-2 rounded-xl bg-navy-900 dark:bg-tech-600 text-white text-xs font-semibold">Lihat Detail</button>
-                        ${isYt
-                          ? `<button onclick="UI.openYouTubePreview('${Security.escapeHTML(p.url)}', '${Security.escapeHTML(p.title)}')" class="px-3 py-2 rounded-xl border border-rose-500/40 bg-rose-500/10 text-rose-600 dark:text-rose-400 text-xs font-semibold hover:bg-rose-500/20 flex items-center gap-1"><i data-lucide="youtube" class="w-3.5 h-3.5"></i> Tonton</button>`
-                          : isGd
-                            ? `<button onclick="UI.openDrivePreview('${Security.escapeHTML(p.url)}', '${Security.escapeHTML(p.title)}')" class="px-3 py-2 rounded-xl border border-tech-500/40 bg-tech-500/10 text-tech-600 dark:text-tech-400 text-xs font-semibold hover:bg-tech-500/20 flex items-center gap-1"><i data-lucide="play-circle" class="w-3.5 h-3.5"></i> Pratinjau</button>`
+                        ${yt
+                          ? `<button onclick="UI.openYouTubePreview('${Security.escapeHTML(p.url)}', '${Security.escapeHTML(p.title)}')" class="px-3 py-2 rounded-xl border border-rose-500/40 bg-rose-500/10 text-rose-600 dark:text-rose-400 text-xs font-semibold hover:bg-rose-500/20 flex items-center gap-1"><i data-lucide="youtube" class="w-3.5 h-3.5"></i> Putar Video</button>`
+                          : gd
+                            ? `<button onclick="UI.openDrivePreview('${Security.escapeHTML(p.url)}', '${Security.escapeHTML(p.title)}')" class="px-3 py-2 rounded-xl border border-tech-500/40 bg-tech-500/10 text-tech-600 dark:text-tech-400 text-xs font-semibold hover:bg-tech-500/20 flex items-center gap-1"><i data-lucide="play-circle" class="w-3.5 h-3.5"></i> Putar / Pratinjau</button>`
                             : `<a href="${Security.sanitizeUrl(p.url)}" target="_blank" rel="noopener noreferrer" class="px-3 py-2 rounded-xl border border-slate-200 dark:border-navy-700 text-xs font-semibold hover:border-tech-500 flex items-center gap-1"><i data-lucide="external-link" class="w-3.5 h-3.5"></i> Buka</a>`
                         }
                       </div>
@@ -2049,14 +2058,21 @@
         const gd = Security.parseGoogleDrive(p.url);
         UI.openModal(p.title, `
           <div class="space-y-4">
-            ${yt ? Security.buildAutoplayVideoHTML(p.url, p.title) : `<img src="${Security.sanitizeImageUrl(p.thumb)}" alt="${Security.escapeHTML(p.title)}" class="w-full h-60 object-cover rounded-2xl" />`}
+            ${!yt ? `<img src="${Security.sanitizeImageUrl(p.thumb)}" alt="${Security.escapeHTML(p.title)}" class="w-full h-60 object-cover rounded-2xl" />` : ''}
             <div class="flex flex-wrap gap-2 text-xs">
               <span class="px-3 py-1 rounded-full bg-tech-500/15 text-tech-600 dark:text-tech-400 font-semibold">${Security.escapeHTML(p.category)}</span>
               <span class="px-3 py-1 rounded-full bg-slate-100 dark:bg-navy-800">${Security.escapeHTML(p.date)}</span>
             </div>
             <p class="text-sm text-slate-700 dark:text-slate-300 leading-relaxed">${Security.escapeHTML(p.desc)}</p>
             <div class="flex flex-wrap gap-1.5">${(p.tech || []).map(t => `<span class="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-navy-800 text-xs font-mono">${Security.escapeHTML(t)}</span>`).join('')}</div>
-            ${gd ? `
+            ${yt ? `
+              <div class="pt-2 space-y-2">
+                <div class="text-xs font-bold text-rose-500 flex items-center gap-1.5">
+                  <i data-lucide="youtube" class="w-4 h-4"></i> Pemutar Video Langsung (${Security.escapeHTML(yt.label)})
+                </div>
+                ${Security.buildAutoplayVideoHTML(p.url, p.title, false)}
+              </div>
+            ` : gd ? `
               <div class="pt-2 space-y-2">
                 <div class="text-xs font-bold text-tech-600 dark:text-tech-400 flex items-center gap-1.5">
                   <i data-lucide="hard-drive" class="w-4 h-4"></i> Pratinjau Langsung (${Security.escapeHTML(gd.label)})
@@ -2067,15 +2083,15 @@
               </div>
             ` : ''}
             <div class="pt-3 flex justify-end gap-2">
-              ${yt ? `<a href="${Security.sanitizeUrl(yt.openUrl)}" target="_blank" rel="noopener noreferrer" class="px-5 py-2.5 rounded-xl bg-rose-600 text-white text-xs font-bold">Buka di YouTube ↗</a>`
+              ${yt ? `<a href="${Security.sanitizeUrl(yt.openUrl)}" target="_blank" rel="noopener noreferrer" class="px-5 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold">Tonton di YouTube ↗</a>`
                 : gd ? `<a href="${Security.sanitizeUrl(gd.openUrl)}" target="_blank" rel="noopener noreferrer" class="px-5 py-2.5 rounded-xl bg-navy-900 dark:bg-tech-600 text-white text-xs font-bold">Buka di Google Drive ↗</a>`
                 : `<a href="${Security.sanitizeUrl(p.url)}" target="_blank" rel="noopener noreferrer" class="px-5 py-2.5 rounded-xl bg-navy-900 dark:bg-tech-600 text-white text-xs font-bold">Buka / Unduh Proyek</a>`}
             </div>
           </div>
-        `, yt ? 'max-w-4xl' : 'max-w-3xl');
+        `, yt || gd ? 'max-w-4xl' : 'max-w-3xl');
       },
 
-      /* -------------------- PORTOFOLIO -------------------- */
+      /* -------------------- PORTOFOLIO (EX-PROJECTS: CARDS & KANBAN) -------------------- */
       projects() {
         const view = this.state.projView;
         const statuses = ['Backlog', 'In Progress', 'Review', 'Done'];
@@ -2147,7 +2163,7 @@
         `;
       },
 
-      /* -------------------- MY TOOLS -------------------- */
+      /* -------------------- MY TOOLS / DIGITAL WORKSPACE -------------------- */
       tools() {
         const list = [...Store.toolsList]
           .filter(t => t.active !== false)
@@ -2342,7 +2358,7 @@
         const tabs = [
           { id: 'dashboard', label: 'Dashboard', icon: 'layout-dashboard' },
           { id: 'articles', label: 'Artikel Blog', icon: 'book-open' },
-          { id: 'gallery', label: 'Galeri Foto & Video', icon: 'image' },
+          { id: 'gallery', label: 'Galeri Foto', icon: 'image' },
           { id: 'portfolio', label: 'Proyek', icon: 'briefcase' },
           { id: 'projects', label: 'Portofolio', icon: 'folder-kanban' },
           { id: 'tools', label: 'My Tools', icon: 'wrench' },
@@ -2697,24 +2713,28 @@
         UI.openModal('Penyimpanan Link Penting', `
           <div class="space-y-4">
             <form onsubmit="Tools.addLink(event)" class="grid grid-cols-1 sm:grid-cols-3 gap-2">
-              <input id="lk-title" required placeholder="Nama Situs / Video YouTube" class="px-3 py-2 rounded-xl text-xs border dark:bg-navy-950 dark:border-navy-700" />
-              <input id="lk-url" required placeholder="https://youtube.com/... atau https://..." class="px-3 py-2 rounded-xl text-xs border dark:bg-navy-950 dark:border-navy-700" />
+              <input id="lk-title" required placeholder="Nama Situs / Video" class="px-3 py-2 rounded-xl text-xs border dark:bg-navy-950 dark:border-navy-700" />
+              <input id="lk-url" required placeholder="https://youtu.be/... atau https://..." class="px-3 py-2 rounded-xl text-xs border dark:bg-navy-950 dark:border-navy-700" />
               <button type="submit" class="px-4 py-2 rounded-xl bg-navy-900 dark:bg-tech-600 text-white text-xs font-bold">+ Simpan Link</button>
             </form>
             <div class="space-y-2">
-              ${links.map(l => `
-                <div class="p-3 rounded-xl bg-slate-50 dark:bg-navy-950/70 flex items-center justify-between gap-2 text-xs">
-                  <div class="flex items-center gap-2 min-w-0">
-                    ${Security.parseYouTube(l.url)
-                      ? `<button type="button" onclick="UI.openYouTubePreview('${Security.escapeHTML(l.url)}', '${Security.escapeHTML(l.title)}')" class="font-semibold text-rose-600 dark:text-rose-400 hover:underline truncate flex items-center gap-1.5"><i data-lucide="youtube" class="w-3.5 h-3.5 shrink-0"></i><span>${Security.escapeHTML(l.title)}</span></button>`
-                      : Security.parseGoogleDrive(l.url)
-                        ? `<button type="button" onclick="UI.openDrivePreview('${Security.escapeHTML(l.url)}', '${Security.escapeHTML(l.title)}')" class="font-semibold text-tech-500 hover:underline truncate flex items-center gap-1.5"><i data-lucide="hard-drive" class="w-3.5 h-3.5 shrink-0"></i><span>${Security.escapeHTML(l.title)}</span></button>`
-                        : `<a href="${Security.sanitizeUrl(l.url)}" target="_blank" rel="noopener noreferrer" class="font-semibold text-tech-500 hover:underline truncate">${Security.escapeHTML(l.title)}</a>`
-                    }
+              ${links.map(l => {
+                const yt = Security.parseYouTube(l.url);
+                const gd = Security.parseGoogleDrive(l.url);
+                return `
+                  <div class="p-3 rounded-xl bg-slate-50 dark:bg-navy-950/70 flex items-center justify-between gap-2 text-xs">
+                    <div class="flex items-center gap-2 min-w-0">
+                      ${yt
+                        ? `<button type="button" onclick="UI.openYouTubePreview('${Security.escapeHTML(l.url)}', '${Security.escapeHTML(l.title)}')" class="font-semibold text-rose-500 hover:underline truncate flex items-center gap-1.5"><i data-lucide="youtube" class="w-3.5 h-3.5 shrink-0"></i><span>${Security.escapeHTML(l.title)}</span></button>`
+                        : gd
+                          ? `<button type="button" onclick="UI.openDrivePreview('${Security.escapeHTML(l.url)}', '${Security.escapeHTML(l.title)}')" class="font-semibold text-tech-500 hover:underline truncate flex items-center gap-1.5"><i data-lucide="hard-drive" class="w-3.5 h-3.5 shrink-0"></i><span>${Security.escapeHTML(l.title)}</span></button>`
+                          : `<a href="${Security.sanitizeUrl(l.url)}" target="_blank" rel="noopener noreferrer" class="font-semibold text-tech-500 hover:underline truncate">${Security.escapeHTML(l.title)}</a>`
+                      }
+                    </div>
+                    <button onclick="Tools.delLink('${l.id}')" class="text-rose-500 font-bold shrink-0">Hapus</button>
                   </div>
-                  <button onclick="Tools.delLink('${l.id}')" class="text-rose-500 font-bold shrink-0">Hapus</button>
-                </div>
-              `).join('')}
+                `;
+              }).join('')}
             </div>
           </div>
         `);
@@ -2780,7 +2800,7 @@
             <div class="grid grid-cols-2 lg:grid-cols-5 gap-4">
               <div class="glass-card rounded-2xl p-5"><div class="text-xs text-slate-500">Total Pengunjung</div><div class="font-display font-extrabold text-2xl text-tech-500 mt-1">${Store.stats.visitors}</div></div>
               <div class="glass-card rounded-2xl p-5"><div class="text-xs text-slate-500">Artikel Blog</div><div class="font-display font-extrabold text-2xl mt-1">${Store.articles.length}</div></div>
-              <div class="glass-card rounded-2xl p-5"><div class="text-xs text-slate-500">Galeri Media</div><div class="font-display font-extrabold text-2xl text-emerald-500 mt-1">${Store.gallery.length}</div></div>
+              <div class="glass-card rounded-2xl p-5"><div class="text-xs text-slate-500">Foto/Video Galeri</div><div class="font-display font-extrabold text-2xl text-emerald-500 mt-1">${Store.gallery.length}</div></div>
               <div class="glass-card rounded-2xl p-5"><div class="text-xs text-slate-500">Proyek</div><div class="font-display font-extrabold text-2xl mt-1">${Store.portfolio.length}</div></div>
               <div class="glass-card rounded-2xl p-5"><div class="text-xs text-slate-500">Portofolio</div><div class="font-display font-extrabold text-2xl text-accent-500 mt-1">${Store.projects.length}</div></div>
             </div>
@@ -2822,5 +2842,2187 @@
                   <input id="art-cat" required value="${Security.escapeHTML(editing ? editing.category : 'Fisika')}" placeholder="Kategori (Fisika/Matematika)" class="px-3.5 py-2.5 rounded-xl border dark:bg-navy-950 dark:border-navy-700" />
                 </div>
 
-                <!-- Upload & URL Cover Image / Video YouTube -->
-                <div class="p-4 rounded-xl bg-slate-50 dark:bg-navy-950/70 border border
+                <!-- Upload & URL Cover Image / YouTube -->
+                <div class="p-4 rounded-xl bg-slate-50 dark:bg-navy-950/70 border border-slate-200 dark:border-navy-800 space-y-3">
+                  <div class="font-bold text-navy-900 dark:text-white">Gambar Sampul (Cover) atau Link Video YouTube</div>
+                  <div class="grid grid-cols-1 md:grid-cols-2 gap-3 items-center">
+                    <input id="art-cover-url" value="${Security.escapeHTML(coverPreview && !coverPreview.startsWith('data:') ? coverPreview : '')}" oninput="Admin.onCoverUrlInput(this.value)" placeholder="Tempel Link Gambar / YouTube (https://youtu.be/...)" class="px-3.5 py-2 rounded-xl border dark:bg-navy-900 dark:border-navy-700" />
+                    <label class="px-4 py-2 rounded-xl bg-tech-500/15 text-tech-600 dark:text-tech-400 font-bold text-center cursor-pointer hover:bg-tech-500/25 transition-colors">
+                      Upload Gambar Cover (JPG/PNG/WebP, maks 3 MB)
+                      <input type="file" accept="image/*" class="hidden" onchange="Admin.uploadArticleCover(this)" />
+                    </label>
+                  </div>
+                  ${coverPreview ? `<img id="art-cover-preview" src="${Security.sanitizeImageUrl(coverPreview)}" class="h-32 w-full object-cover rounded-xl border border-slate-200 dark:border-navy-700" />` : `<img id="art-cover-preview" class="hidden h-32 w-full object-cover rounded-xl" />`}
+                </div>
+
+                <input id="art-excerpt" required value="${Security.escapeHTML(editing ? editing.excerpt : '')}" placeholder="Ringkasan singkat artikel..." class="w-full px-3.5 py-2.5 rounded-xl border dark:bg-navy-950 dark:border-navy-700" />
+
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                  <span class="text-slate-500">Gunakan <code>## Subjudul</code> atau tempel link YouTube langsung pada baris baru.</span>
+                  <div class="flex flex-wrap gap-2">
+                    <button type="button" onclick="Admin.toggleInlineYouTubeBar()" class="px-3 py-1.5 rounded-lg bg-rose-500/15 text-rose-600 dark:text-rose-400 font-bold hover:bg-rose-500/25 flex items-center gap-1">
+                      <i data-lucide="youtube" class="w-3.5 h-3.5"></i> + Sisipkan Video YouTube
+                    </button>
+                    <label class="px-3 py-1.5 rounded-lg bg-accent-500/15 text-accent-600 dark:text-accent-400 font-bold cursor-pointer hover:bg-accent-500/25">
+                      + Sisipkan Gambar ke Isi Artikel
+                      <input type="file" accept="image/*" class="hidden" onchange="Admin.insertInlineArticleImage(this)" />
+                    </label>
+                  </div>
+                </div>
+
+                <!-- Bar Sisipkan Video YouTube Inline -->
+                <div id="art-yt-bar" class="hidden p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 grid grid-cols-1 sm:grid-cols-4 gap-2">
+                  <input id="art-yt-url" placeholder="Tempel Link YouTube (https://youtu.be/...)" class="sm:col-span-2 px-3 py-2 rounded-lg border dark:bg-navy-950 dark:border-navy-700" />
+                  <input id="art-yt-cap" placeholder="Keterangan video (opsional)" class="px-3 py-2 rounded-lg border dark:bg-navy-950 dark:border-navy-700" />
+                  <button type="button" onclick="Admin.insertInlineYouTube()" class="px-3 py-2 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-bold">Sisipkan</button>
+                </div>
+
+                <textarea id="art-content" rows="6" required placeholder="Tulis isi artikel lengkap di sini..." class="w-full px-3.5 py-2.5 rounded-xl border dark:bg-navy-950 dark:border-navy-700 font-mono">${Security.escapeHTML(editing ? editing.content : '')}</textarea>
+
+                <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <input id="art-tags" value="${Security.escapeHTML(editing && editing.tags ? editing.tags.join(', ') : '')}" placeholder="Tag (pisahkan koma)" class="px-3.5 py-2.5 rounded-xl border dark:bg-navy-950 dark:border-navy-700" />
+                  <select id="art-status" class="px-3.5 py-2.5 rounded-xl border dark:bg-navy-950 dark:border-navy-700">
+                    <option value="Published" ${!editing || editing.status==='Published'?'selected':''}>Publikasikan</option>
+                    <option value="Draft" ${editing && editing.status==='Draft'?'selected':''}>Simpan sebagai Draft</option>
+                  </select>
+                  <button type="submit" class="py-2.5 rounded-xl bg-navy-900 dark:bg-tech-600 text-white font-bold">${editing ? 'Simpan Perubahan' : '+ Terbitkan Artikel'}</button>
+                </div>
+              </form>
+            </div>
+
+            <div class="glass-card rounded-2xl p-6 space-y-3">
+              <h3 class="font-display font-bold text-base">Daftar Artikel (${Store.articles.length})</h3>
+              <div class="space-y-2 text-xs">
+                ${Store.articles.map(a => `
+                  <div class="p-3 rounded-xl bg-slate-50 dark:bg-navy-950/60 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div class="flex items-center gap-3">
+                      <img src="${Security.sanitizeImageUrl(a.cover)}" class="w-14 h-10 object-cover rounded-lg shrink-0" />
+                      <div>
+                        <div class="font-bold text-navy-900 dark:text-white">${Security.escapeHTML(a.title)}</div>
+                        <div class="text-[11px] text-slate-400">${Security.escapeHTML(a.category)} &bull; ${Security.escapeHTML(a.status)} &bull; ${Security.escapeHTML(a.date)}</div>
+                      </div>
+                    </div>
+                    <div class="flex gap-2">
+                      <button onclick="Admin.startEditArticle('${a.id}')" class="px-3 py-1.5 rounded-lg bg-tech-500/15 text-tech-600 font-bold">Edit</button>
+                      <button onclick="Admin.deleteArticle('${a.id}')" class="px-3 py-1.5 rounded-lg bg-rose-500/15 text-rose-600 font-bold">Hapus</button>
+                    </div>
+                  </div>
+                `).join('')}
+              </div>
+            </div>
+          `;
+        }
+
+        if (tab === 'gallery') {
+          const preview = Pages.state.tempGalleryImage || '';
+          return `
+            <div class="glass-card rounded-2xl p-6 space-y-4 text-xs">
+              <div>
+                <h3 class="font-display font-bold text-base">Tambah Foto atau Video ke Galeri Kegiatan</h3>
+                <p class="text-slate-500">Mendukung upload foto dari perangkat, link <strong>YouTube (Video / Shorts / Live)</strong>, maupun link <strong>Google Drive (Foto atau Video)</strong>. Link YouTube akan otomatis menampilkan thumbnail dan terputar langsung saat diklik.</p>
+              </div>
+              <form onsubmit="Admin.addGalleryItem(event)" class="space-y-3">
+                <div class="grid grid-cols-1 md:grid-cols-4 gap-3">
+                  <input id="gal-title" required placeholder="Judul Foto / Video Kegiatan" class="md:col-span-2 px-3.5 py-2.5 rounded-xl border dark:bg-navy-950 dark:border-navy-700" />
+                  <select id="gal-media-type" class="px-3.5 py-2.5 rounded-xl border dark:bg-navy-950 dark:border-navy-700 font-semibold">
+                    <option value="image">Tipe: Foto / Gambar</option>
+                    <option value="video">Tipe: Video (YouTube / Google Drive / MP4)</option>
+                  </select>
+                  <input id="gal-cat" value="Pembelajaran" placeholder="Kategori (Pembelajaran / Video / OSN)" class="px-3.5 py-2.5 rounded-xl border dark:bg-navy-950 dark:border-navy-700" />
+                </div>
+
+                <div class="p-4 rounded-xl bg-slate-50 dark:bg-navy-950/70 border border-slate-200 dark:border-navy-800 space-y-3">
+                  <div class="font-bold text-navy-900 dark:text-white">Pilih Sumber Media (Link YouTube, Google Drive, URL Langsung, atau Upload Foto)</div>
+                  <div class="grid grid-cols-1 md:grid-cols-2 gap-3 items-center">
+                    <input id="gal-url" value="${Security.escapeHTML(preview && !preview.startsWith('data:') ? preview : '')}" oninput="Admin.onGalleryUrlInput(this.value)" placeholder="Tempel Link YouTube (https://youtu.be/...) atau Google Drive" class="px-3.5 py-2 rounded-xl border dark:bg-navy-900 dark:border-navy-700" />
+                    <label class="px-4 py-2 rounded-xl bg-tech-500/15 text-tech-600 dark:text-tech-400 font-bold text-center cursor-pointer hover:bg-tech-500/25 transition-colors">
+                      Upload Foto dari Perangkat (JPG/PNG/WebP, maks 3 MB)
+                      <input type="file" accept="image/*" class="hidden" onchange="Admin.uploadGalleryImage(this)" />
+                    </label>
+                  </div>
+                  ${preview ? `<img id="gal-preview" src="${Security.sanitizeImageUrl(preview)}" class="h-40 w-full object-cover rounded-xl border border-slate-200 dark:border-navy-700" />` : `<img id="gal-preview" class="hidden h-40 w-full object-cover rounded-xl" />`}
+                </div>
+
+                <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
+                  <input id="gal-date" type="date" value="${new Date().toISOString().slice(0, 10)}" class="px-3.5 py-2.5 rounded-xl border dark:bg-navy-950 dark:border-navy-700" />
+                  <input id="gal-caption" placeholder="Keterangan singkat foto/video (opsional)" class="md:col-span-2 px-3.5 py-2.5 rounded-xl border dark:bg-navy-950 dark:border-navy-700" />
+                </div>
+
+                <button type="submit" class="w-full py-2.5 rounded-xl bg-navy-900 dark:bg-tech-600 text-white font-bold">+ Tambahkan ke Galeri</button>
+              </form>
+            </div>
+
+            <div class="glass-card rounded-2xl p-6 space-y-3 text-xs">
+              <div class="flex items-center justify-between">
+                <h3 class="font-display font-bold text-base">Daftar Galeri Foto &amp; Video (${Store.gallery.length})</h3>
+                <button onclick="Router.navigate('gallery')" class="text-tech-500 font-bold hover:underline">Lihat Galeri di Beranda →</button>
+              </div>
+              <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                ${Store.gallery.length ? Store.gallery.map((g, idx) => {
+                  const yt = Security.parseYouTube(g.image);
+                  const isVid = Security.isVideoUrl(g.image, g.mediaType);
+                  return `
+                    <div class="p-3 rounded-xl bg-slate-50 dark:bg-navy-950/60 border border-slate-200 dark:border-navy-800 space-y-2.5 flex flex-col">
+                      <div class="relative">
+                        <img src="${Security.sanitizeImageUrl(g.image)}" alt="${Security.escapeHTML(g.title)}" class="w-full h-36 object-cover rounded-lg" />
+                        ${isVid ? `<span class="absolute top-2 left-2 px-2 py-0.5 rounded ${yt ? 'bg-rose-600/95' : 'bg-navy-950/85'} text-white text-[10px] font-bold">${yt ? 'YOUTUBE' : 'VIDEO'}</span>` : ''}
+                      </div>
+                      <div class="flex-1">
+                        <div class="font-bold text-navy-900 dark:text-white line-clamp-1">${Security.escapeHTML(g.title)}</div>
+                        <div class="text-[11px] text-slate-400">${Security.escapeHTML(g.category || 'Umum')} &bull; ${Security.escapeHTML(g.date || '')}</div>
+                        ${g.caption ? `<p class="text-[11px] text-slate-500 mt-1 line-clamp-2">${Security.escapeHTML(g.caption)}</p>` : ''}
+                      </div>
+                      <div class="flex items-center justify-between gap-1 pt-2 border-t border-slate-200 dark:border-navy-800">
+                        <div class="flex gap-1">
+                          <button onclick="Admin.moveGalleryItem(${idx},-1)" class="px-2 py-1 rounded bg-slate-200 dark:bg-navy-800" title="Geser Kiri">↑</button>
+                          <button onclick="Admin.moveGalleryItem(${idx},1)" class="px-2 py-1 rounded bg-slate-200 dark:bg-navy-800" title="Geser Kanan">↓</button>
+                        </div>
+                        <button onclick="Admin.deleteGalleryItem('${Security.escapeHTML(g.id)}')" class="px-2.5 py-1 rounded bg-rose-500/15 text-rose-600 font-bold">Hapus</button>
+                      </div>
+                    </div>
+                  `;
+                }).join('') : '<p class="text-slate-400 col-span-full text-center py-6">Belum ada foto atau video di galeri.</p>'}
+              </div>
+            </div>
+          `;
+        }
+
+        if (tab === 'portfolio') {
+          return `
+            <div class="glass-card rounded-2xl p-6 space-y-4">
+              <h3 class="font-display font-bold text-base">Tambah Proyek Baru</h3>
+              <form onsubmit="Admin.addPortfolio(event)" class="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+                <input id="pf-title" required placeholder="Judul Proyek" class="px-3.5 py-2.5 rounded-xl border dark:bg-navy-950 dark:border-navy-700" />
+                <input id="pf-cat" required placeholder="Kategori (Media Pembelajaran / Modul / Aplikasi)" class="px-3.5 py-2.5 rounded-xl border dark:bg-navy-950 dark:border-navy-700" />
+                <input id="pf-thumb" placeholder="URL Thumbnail (opsional, otomatis jika link YouTube)" class="px-3.5 py-2.5 rounded-xl border dark:bg-navy-950 dark:border-navy-700" />
+                <input id="pf-url" placeholder="Link Proyek / YouTube / Google Drive (https://...)" class="px-3.5 py-2.5 rounded-xl border dark:bg-navy-950 dark:border-navy-700" />
+                <input id="pf-tech" placeholder="Teknologi (pisahkan koma)" class="md:col-span-2 px-3.5 py-2.5 rounded-xl border dark:bg-navy-950 dark:border-navy-700" />
+                <textarea id="pf-desc" rows="2" required placeholder="Deskripsi proyek..." class="md:col-span-2 px-3.5 py-2.5 rounded-xl border dark:bg-navy-950 dark:border-navy-700"></textarea>
+                <button type="submit" class="md:col-span-2 py-2.5 rounded-xl bg-navy-900 dark:bg-tech-600 text-white font-bold">+ Tambah Proyek</button>
+              </form>
+            </div>
+            <div class="glass-card rounded-2xl p-6 space-y-2 text-xs">
+              ${Store.portfolio.map(p => `
+                <div class="p-3 rounded-xl bg-slate-50 dark:bg-navy-950/60 flex items-center justify-between gap-2">
+                  <div><div class="font-bold">${Security.escapeHTML(p.title)}</div><div class="text-slate-400">${Security.escapeHTML(p.category)}</div></div>
+                  <button onclick="Admin.deletePortfolio('${p.id}')" class="px-3 py-1.5 rounded-lg bg-rose-500/15 text-rose-600 font-bold">Hapus</button>
+                </div>
+              `).join('')}
+            </div>
+          `;
+        }
+
+        if (tab === 'projects') {
+          return `
+            <div class="glass-card rounded-2xl p-6 space-y-4">
+              <h3 class="font-display font-bold text-base">Tambah Portofolio Baru</h3>
+              <form onsubmit="Admin.addProject(event)" class="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+                <input id="pr-name" required placeholder="Nama Portofolio" class="md:col-span-2 px-3.5 py-2.5 rounded-xl border dark:bg-navy-950 dark:border-navy-700" />
+                <select id="pr-status" class="px-3.5 py-2.5 rounded-xl border dark:bg-navy-950 dark:border-navy-700">
+                  <option>Backlog</option><option selected>In Progress</option><option>Review</option><option>Done</option>
+                </select>
+                <input id="pr-prog" type="number" min="0" max="100" value="30" placeholder="Progress %" class="px-3.5 py-2.5 rounded-xl border dark:bg-navy-950 dark:border-navy-700" />
+                <input id="pr-target" type="date" class="px-3.5 py-2.5 rounded-xl border dark:bg-navy-950 dark:border-navy-700" />
+                <input id="pr-notes" placeholder="Catatan singkat" class="px-3.5 py-2.5 rounded-xl border dark:bg-navy-950 dark:border-navy-700" />
+                <input id="pr-demo" placeholder="Link Demo / YouTube (opsional)" class="px-3.5 py-2.5 rounded-xl border dark:bg-navy-950 dark:border-navy-700" />
+                <input id="pr-doc" placeholder="Link Dokumentasi / Drive / YouTube (opsional)" class="md:col-span-2 px-3.5 py-2.5 rounded-xl border dark:bg-navy-950 dark:border-navy-700" />
+                <textarea id="pr-desc" rows="2" required placeholder="Deskripsi portofolio..." class="md:col-span-3 px-3.5 py-2.5 rounded-xl border dark:bg-navy-950 dark:border-navy-700"></textarea>
+                <button type="submit" class="md:col-span-3 py-2.5 rounded-xl bg-navy-900 dark:bg-tech-600 text-white font-bold">+ Tambah Portofolio</button>
+              </form>
+            </div>
+            <div class="glass-card rounded-2xl p-6 space-y-2 text-xs">
+              ${Store.projects.map(pr => `
+                <div class="p-3 rounded-xl bg-slate-50 dark:bg-navy-950/60 flex items-center justify-between gap-2">
+                  <div><div class="font-bold">${Security.escapeHTML(pr.name)}</div><div class="text-slate-400">${Security.escapeHTML(pr.status)} &bull; ${pr.progress}%</div></div>
+                  <button onclick="Admin.deleteProject('${pr.id}')" class="px-3 py-1.5 rounded-lg bg-rose-500/15 text-rose-600 font-bold">Hapus</button>
+                </div>
+              `).join('')}
+            </div>
+          `;
+        }
+
+        if (tab === 'tools') {
+          const sortedTools = [...Store.toolsList].sort((a, b) => (a.order || 99) - (b.order || 99));
+          return `
+            <div class="glass-card rounded-2xl p-6 space-y-4 text-xs">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 class="font-display font-bold text-base">Tambah Perangkat Baru ke My Tools</h3>
+                  <p class="text-slate-500">Admin dapat menambahkan aplikasi web eksternal (PhET, Desmos, GeoGebra), video pembelajaran <strong>YouTube</strong>, embed simulasi interaktif, atau panduan &amp; rumus cepat.</p>
+                </div>
+                <button type="button" onclick="Router.navigate('tools')" class="px-3.5 py-2 rounded-xl bg-tech-500/15 text-tech-600 dark:text-tech-400 font-bold hover:bg-tech-500/25">Lihat Halaman My Tools →</button>
+              </div>
+              <form onsubmit="Admin.addToolItem(event)" class="grid grid-cols-1 md:grid-cols-3 gap-3">
+                <input id="tl-name" required placeholder="Nama Tool (mis. Video Materi / Simulasi PhET)" class="px-3.5 py-2.5 rounded-xl border dark:bg-navy-950 dark:border-navy-700" />
+                <input id="tl-icon" value="wrench" placeholder="Ikon Lucide (mis. youtube, atom, compass, globe)" class="px-3.5 py-2.5 rounded-xl border dark:bg-navy-950 dark:border-navy-700" />
+                <select id="tl-type" onchange="Admin.toggleToolFormFields(this.value)" class="px-3.5 py-2.5 rounded-xl border dark:bg-navy-950 dark:border-navy-700">
+                  <option value="link">Buka Link Eksternal / YouTube / Drive</option>
+                  <option value="embed">Embed Simulasi / Video YouTube di Modal</option>
+                  <option value="note">Panduan / Rumus / Catatan Interaktif</option>
+                </select>
+                <input id="tl-desc" required placeholder="Deskripsi singkat fungsi tool..." class="md:col-span-2 px-3.5 py-2.5 rounded-xl border dark:bg-navy-950 dark:border-navy-700" />
+                <input id="tl-btn" value="Buka Tool" placeholder="Teks Tombol (mis. Putar Video / Buka Simulasi)" class="px-3.5 py-2.5 rounded-xl border dark:bg-navy-950 dark:border-navy-700" />
+                <input id="tl-url" placeholder="URL Tujuan (https://youtu.be/... atau https://phet.colorado.edu/...)" class="md:col-span-3 px-3.5 py-2.5 rounded-xl border dark:bg-navy-950 dark:border-navy-700" />
+                <textarea id="tl-content" rows="3" placeholder="Isi catatan / rumus / petunjuk penggunaan (opsional)" class="hidden md:col-span-3 px-3.5 py-2.5 rounded-xl border dark:bg-navy-950 dark:border-navy-700"></textarea>
+                <button type="submit" class="md:col-span-3 py-2.5 rounded-xl bg-navy-900 dark:bg-tech-600 text-white font-bold">+ Tambahkan ke My Tools</button>
+              </form>
+            </div>
+
+            <div class="glass-card rounded-2xl p-6 space-y-3 text-xs">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <h3 class="font-display font-bold text-base">Daftar Perangkat My Tools (${sortedTools.length})</h3>
+                <button type="button" onclick="Admin.restoreDefaultTools()" class="px-3 py-1.5 rounded-xl border border-slate-300 dark:border-navy-700 font-semibold hover:border-tech-500">Pulihkan Tool Bawaan yang Terhapus</button>
+              </div>
+              <div class="space-y-2">
+                ${sortedTools.map((t) => `
+                  <div class="p-3.5 rounded-xl bg-slate-50 dark:bg-navy-950/60 flex flex-wrap items-center justify-between gap-3">
+                    <div class="flex items-center gap-3 min-w-0 flex-1">
+                      <div class="w-9 h-9 rounded-xl bg-tech-500/15 text-tech-500 flex items-center justify-center shrink-0">
+                        <i data-lucide="${Security.escapeHTML(t.icon || 'wrench')}" class="w-4 h-4"></i>
+                      </div>
+                      <div class="min-w-0 flex-1">
+                        <div class="font-bold text-navy-900 dark:text-white flex items-center gap-2 flex-wrap">
+                          <span>${Security.escapeHTML(t.name)}</span>
+                          <span class="px-2 py-0.5 rounded-full text-[10px] font-semibold ${t.type === 'builtin' ? 'bg-slate-200 dark:bg-navy-800 text-slate-600 dark:text-slate-300' : 'bg-tech-500/15 text-tech-600 dark:text-tech-400'}">
+                            ${t.type === 'builtin' ? 'Bawaan' : t.type === 'embed' ? 'Embed' : t.type === 'note' ? 'Catatan' : 'Link'}
+                          </span>
+                        </div>
+                        <div class="text-[11px] text-slate-500 truncate">${Security.escapeHTML(t.desc)}</div>
+                      </div>
+                    </div>
+                    <div class="flex flex-wrap items-center gap-1.5 shrink-0">
+                      <button type="button" onclick="Admin.moveToolItem('${Security.escapeHTML(t.id)}', -1)" class="px-2 py-1 rounded bg-slate-200 dark:bg-navy-800" title="Naikkan Urutan">↑</button>
+                      <button type="button" onclick="Admin.moveToolItem('${Security.escapeHTML(t.id)}', 1)" class="px-2 py-1 rounded bg-slate-200 dark:bg-navy-800" title="Turunkan Urutan">↓</button>
+                      <button type="button" onclick="Admin.openEditToolModal('${Security.escapeHTML(t.id)}')" class="px-2.5 py-1 rounded bg-tech-500/15 text-tech-600 dark:text-tech-400 font-bold">Edit</button>
+                      <button type="button" onclick="Admin.toggleToolActive('${Security.escapeHTML(t.id)}')" class="px-2.5 py-1 rounded font-bold ${t.active !== false ? 'bg-emerald-500/20 text-emerald-600 dark:text-emerald-400' : 'bg-amber-500/20 text-amber-600 dark:text-amber-400'}">
+                        ${t.active !== false ? 'Tampil' : 'Sembunyi'}
+                      </button>
+                      <button type="button" onclick="Admin.deleteToolItem('${Security.escapeHTML(t.id)}')" class="px-2.5 py-1 rounded bg-rose-500/15 text-rose-600 font-bold">Hapus</button>
+                    </div>
+                  </div>
+                `).join('')}
+              </div>
+            </div>
+          `;
+        }
+
+        if (tab === 'features') {
+          const sorted = [...Store.features].sort((a, b) => a.order - b.order);
+          return `
+            <div class="glass-card rounded-2xl p-6 space-y-4">
+              <h3 class="font-display font-bold text-base">Tambah Modul Fitur Baru (Modular Plugin Registry)</h3>
+              <form onsubmit="Admin.addFeatureForm(event)" class="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+                <input id="ft-name" required placeholder="Nama Fitur / Menu" class="px-3.5 py-2.5 rounded-xl border dark:bg-navy-950 dark:border-navy-700" />
+                <input id="ft-icon" value="sparkles" placeholder="Nama Ikon Lucide (mis. cpu, book, globe)" class="px-3.5 py-2.5 rounded-xl border dark:bg-navy-950 dark:border-navy-700" />
+                <input id="ft-cat" value="Custom" placeholder="Kategori" class="px-3.5 py-2.5 rounded-xl border dark:bg-navy-950 dark:border-navy-700" />
+                <input id="ft-desc" required placeholder="Deskripsi singkat modul" class="md:col-span-2 px-3.5 py-2.5 rounded-xl border dark:bg-navy-950 dark:border-navy-700" />
+                <label class="flex items-center gap-2 px-3"><input id="ft-home" type="checkbox" checked /> Tampilkan di Homepage</label>
+                <textarea id="ft-content" rows="2" placeholder="Konten halaman modul..." class="md:col-span-3 px-3.5 py-2.5 rounded-xl border dark:bg-navy-950 dark:border-navy-700"></textarea>
+                <button type="submit" class="md:col-span-3 py-2.5 rounded-xl bg-navy-900 dark:bg-tech-600 text-white font-bold">+ Daftarkan Modul Baru</button>
+              </form>
+            </div>
+            <div class="glass-card rounded-2xl p-6 space-y-2 text-xs">
+              <h3 class="font-display font-bold text-base mb-3">Daftar Modul Terdaftar</h3>
+              ${sorted.map(f => `
+                <div class="p-3 rounded-xl bg-slate-50 dark:bg-navy-950/60 flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <div class="font-bold">${Security.escapeHTML(f.name)} <span class="font-normal text-slate-400">(${Security.escapeHTML(f.category)})</span></div>
+                    <div class="text-[11px] text-slate-400">Route: /${Security.escapeHTML(f.route)}</div>
+                  </div>
+                  <div class="flex flex-wrap gap-1.5">
+                    <button onclick="FeatureManager.moveOrder('${f.id}',-1)" class="px-2 py-1 rounded bg-slate-200 dark:bg-navy-800">↑</button>
+                    <button onclick="FeatureManager.moveOrder('${f.id}',1)" class="px-2 py-1 rounded bg-slate-200 dark:bg-navy-800">↓</button>
+                    <button onclick="FeatureManager.toggleHome('${f.id}')" class="px-2.5 py-1 rounded ${f.showOnHome?'bg-accent-500/20 text-accent-600':'bg-slate-200 dark:bg-navy-800'}">Home: ${f.showOnHome?'Ya':'Tidak'}</button>
+                    <button onclick="FeatureManager.toggleActive('${f.id}')" class="px-2.5 py-1 rounded ${f.active?'bg-emerald-500/20 text-emerald-600':'bg-rose-500/20 text-rose-600'}">${f.active?'Aktif':'Nonaktif'}</button>
+                    <button onclick="FeatureManager.deleteFeature('${f.id}')" class="px-2.5 py-1 rounded bg-rose-500/15 text-rose-600">Hapus</button>
+                  </div>
+                </div>
+              `).join('')}
+            </div>
+          `;
+        }
+
+        if (tab === 'footer') {
+          const ft = Store.footer;
+          const renderSection = (key, title, links) => `
+            <div class="glass-card rounded-2xl p-6 space-y-4">
+              <div class="flex gap-2 items-center">
+                <input id="ft-title-${key}" value="${Security.escapeHTML(title)}" class="flex-1 px-3.5 py-2 rounded-xl text-sm font-bold border dark:bg-navy-950 dark:border-navy-700" />
+                <button onclick="Admin.saveFooterTitle('${key}')" class="px-4 py-2 rounded-xl bg-navy-900 dark:bg-tech-600 text-white text-xs font-bold">Simpan Judul</button>
+              </div>
+              <form onsubmit="Admin.addFooterLink(event, '${key}')" class="grid grid-cols-1 sm:grid-cols-4 gap-2 text-xs">
+                <input id="fl-label-${key}" required placeholder="Label Tautan" class="px-3 py-2 rounded-xl border dark:bg-navy-950 dark:border-navy-700" />
+                <select id="fl-type-${key}" class="px-3 py-2 rounded-xl border dark:bg-navy-950 dark:border-navy-700">
+                  <option value="route">Halaman Internal</option>
+                  <option value="url">URL Eksternal / YouTube</option>
+                  <option value="action">Aksi (cmd)</option>
+                </select>
+                <input id="fl-target-${key}" required placeholder="Target (about / gallery / https://...)" class="px-3 py-2 rounded-xl border dark:bg-navy-950 dark:border-navy-700" />
+                <button type="submit" class="py-2 rounded-xl bg-tech-600 text-white font-bold">+ Tambah</button>
+              </form>
+              <div class="space-y-2 text-xs">
+                ${(links || []).map((l, idx) => `
+                  <div class="p-2.5 rounded-xl bg-slate-50 dark:bg-navy-950/60 flex items-center justify-between gap-2">
+                    <div class="min-w-0 truncate">
+                      <strong>${Security.escapeHTML(l.label)}</strong>
+                      <span class="text-slate-400">(${Security.escapeHTML(l.type)}: ${Security.escapeHTML(l.target)})</span>
+                    </div>
+                    <div class="flex gap-1 shrink-0">
+                      <button onclick="Admin.moveFooterLink('${key}', ${idx}, -1)" class="px-2 py-1 rounded bg-slate-200 dark:bg-navy-800">↑</button>
+                      <button onclick="Admin.moveFooterLink('${key}', ${idx}, 1)" class="px-2 py-1 rounded bg-slate-200 dark:bg-navy-800">↓</button>
+                      <button onclick="Admin.deleteFooterLink('${key}', ${idx})" class="px-2.5 py-1 rounded bg-rose-500/15 text-rose-600 font-bold">Hapus</button>
+                    </div>
+                  </div>
+                `).join('')}
+              </div>
+            </div>
+          `;
+          return renderSection('quick', ft.quickTitle || 'Navigasi Cepat', ft.quickLinks || []) +
+                 renderSection('eco', ft.ecoTitle || 'Integrasi & Ekosistem', ft.ecoLinks || []);
+        }
+
+        if (tab === 'theme') {
+          const cfg = Store.themeConfig;
+          const curDisplay = cfg.fontDisplay || 'Plus Jakarta Sans';
+          const curBody = cfg.fontBody || 'Inter';
+          const curMono = cfg.fontMono || 'JetBrains Mono';
+
+          return `
+            <div class="glass-card rounded-2xl p-6 space-y-5 text-xs">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 class="font-display font-bold text-base">Tipografi &amp; Jenis Font Aplikasi</h3>
+                  <p class="text-slate-500">Pilih pasangan font siap pakai atau atur jenis huruf Judul, Teks Utama, dan Kode secara terpisah.</p>
+                </div>
+                <span class="px-3 py-1 rounded-full bg-tech-500/15 text-tech-600 dark:text-tech-400 font-semibold">
+                  Aktif: ${Security.escapeHTML(curDisplay)} / ${Security.escapeHTML(curBody)}
+                </span>
+              </div>
+
+              <!-- Preset Pasangan Font -->
+              <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                ${ThemeManager.fontPresets.map((fp, idx) => {
+                  const isSelected = curDisplay === fp.display && curBody === fp.body;
+                  return `
+                    <button type="button" onclick="Admin.applyFontPreset(${idx})" class="p-3.5 rounded-xl border text-left space-y-1.5 transition-all ${isSelected ? 'border-tech-500 bg-tech-500/10 ring-1 ring-tech-500' : 'border-slate-200 dark:border-navy-700 hover:border-tech-500'}">
+                      <div class="font-bold text-sm text-navy-900 dark:text-white" style="font-family:'${fp.display}', sans-serif">${Security.escapeHTML(fp.name)}</div>
+                      <div class="text-[11px] text-slate-600 dark:text-slate-300" style="font-family:'${fp.body}', sans-serif">${Security.escapeHTML(fp.desc)}</div>
+                      <div class="text-[10px] text-tech-600 dark:text-tech-400 pt-1">Judul: ${Security.escapeHTML(fp.display)} &bull; Teks: ${Security.escapeHTML(fp.body)}</div>
+                    </button>
+                  `;
+                }).join('')}
+              </div>
+
+              <!-- Pengaturan Font Kustom per Elemen -->
+              <form onsubmit="Admin.saveCustomFonts(event)" class="grid grid-cols-1 sm:grid-cols-4 gap-3 items-end pt-3 border-t border-slate-200 dark:border-navy-800">
+                <label class="block">
+                  <span class="block mb-1 font-semibold">Font Judul (Heading)</span>
+                  <select id="th-font-display" onchange="Admin.previewFontSelection()" class="w-full px-3 py-2.5 rounded-xl border dark:bg-navy-950 dark:border-navy-700">
+                    ${ThemeManager.availableDisplayFonts.map(f => `<option value="${Security.escapeHTML(f)}" ${curDisplay === f ? 'selected' : ''}>${Security.escapeHTML(f)}</option>`).join('')}
+                  </select>
+                </label>
+                <label class="block">
+                  <span class="block mb-1 font-semibold">Font Teks Utama (Body)</span>
+                  <select id="th-font-body" onchange="Admin.previewFontSelection()" class="w-full px-3 py-2.5 rounded-xl border dark:bg-navy-950 dark:border-navy-700">
+                    ${ThemeManager.availableBodyFonts.map(f => `<option value="${Security.escapeHTML(f)}" ${curBody === f ? 'selected' : ''}>${Security.escapeHTML(f)}</option>`).join('')}
+                  </select>
+                </label>
+                <label class="block">
+                  <span class="block mb-1 font-semibold">Font Angka &amp; Kode (Mono)</span>
+                  <select id="th-font-mono" onchange="Admin.previewFontSelection()" class="w-full px-3 py-2.5 rounded-xl border dark:bg-navy-950 dark:border-navy-700">
+                    ${ThemeManager.availableMonoFonts.map(f => `<option value="${Security.escapeHTML(f)}" ${curMono === f ? 'selected' : ''}>${Security.escapeHTML(f)}</option>`).join('')}
+                  </select>
+                </label>
+                <button type="submit" class="h-10 rounded-xl bg-navy-900 dark:bg-tech-600 text-white font-bold">Terapkan Font</button>
+              </form>
+
+              <!-- Pratinjau Langsung Tipografi -->
+              <div id="font-live-preview" class="p-4 rounded-xl bg-slate-50 dark:bg-navy-950/70 border border-slate-200 dark:border-navy-800 space-y-1.5">
+                <div class="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">Pratinjau Langsung Tipografi</div>
+                <div id="fp-prev-title" class="text-base sm:text-lg font-bold text-navy-900 dark:text-white" style="font-family:'${Security.escapeHTML(curDisplay)}', sans-serif">
+                  Wawanphysics — Eksplorasi Fisika &amp; Matematika Interaktif
+                </div>
+                <p id="fp-prev-body" class="text-xs text-slate-600 dark:text-slate-300 leading-relaxed" style="font-family:'${Security.escapeHTML(curBody)}', sans-serif">
+                  Mengajarkan Fisika dan Matematika melatih nalar ilmiah untuk memahami keteraturan alam semesta.
+                </p>
+                <div id="fp-prev-mono" class="text-[11px] text-tech-600 dark:text-tech-400 pt-0.5" style="font-family:'${Security.escapeHTML(curMono)}', monospace">
+                  E = m·c² | F = m·a | v(t) = v₀ + a·t
+                </div>
+              </div>
+            </div>
+
+            <div class="glass-card rounded-2xl p-6 space-y-5 text-xs">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 class="font-display font-bold text-base">Kombinasi Warna Tema</h3>
+                  <p class="text-slate-500">Pilih preset warna atau atur warna utama, teknologi, dan aksen sendiri.</p>
+                </div>
+                <button onclick="Admin.resetTheme()" class="px-3.5 py-2 rounded-xl border border-rose-300 dark:border-rose-800 text-rose-600 font-bold hover:bg-rose-50 dark:hover:bg-rose-950/40">Reset Default</button>
+              </div>
+              <div class="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                ${ThemeManager.colorPresets.map((pr, idx) => `
+                  <button onclick="Admin.applyColorPreset(${idx})" class="p-3 rounded-xl border border-slate-200 dark:border-navy-700 hover:border-tech-500 text-left space-y-2 transition-colors">
+                    <div class="flex gap-1.5">
+                      <span class="w-5 h-5 rounded-full border border-white/40" style="background:${pr.primary}"></span>
+                      <span class="w-5 h-5 rounded-full border border-white/40" style="background:${pr.tech}"></span>
+                      <span class="w-5 h-5 rounded-full border border-white/40" style="background:${pr.accent}"></span>
+                    </div>
+                    <div class="font-bold">${Security.escapeHTML(pr.name)}</div>
+                  </button>
+                `).join('')}
+              </div>
+              <form onsubmit="Admin.saveCustomColors(event)" class="grid grid-cols-1 sm:grid-cols-4 gap-3 items-end pt-2 border-t border-slate-200 dark:border-navy-800">
+                <label class="block"><span class="block mb-1 font-semibold">Warna Utama</span><input id="th-primary" type="color" value="${Security.escapeHTML(cfg.primary || '#102a43')}" class="w-full h-10 rounded-xl cursor-pointer" /></label>
+                <label class="block"><span class="block mb-1 font-semibold">Warna Teknologi</span><input id="th-tech" type="color" value="${Security.escapeHTML(cfg.tech || '#0ea5e9')}" class="w-full h-10 rounded-xl cursor-pointer" /></label>
+                <label class="block"><span class="block mb-1 font-semibold">Warna Aksen</span><input id="th-accent" type="color" value="${Security.escapeHTML(cfg.accent || '#f59e0b')}" class="w-full h-10 rounded-xl cursor-pointer" /></label>
+                <button type="submit" class="h-10 rounded-xl bg-navy-900 dark:bg-tech-600 text-white font-bold">Terapkan Warna</button>
+              </form>
+            </div>
+
+            <div class="glass-card rounded-2xl p-6 space-y-5 text-xs">
+              <div>
+                <h3 class="font-display font-bold text-base">Background Aplikasi</h3>
+                <p class="text-slate-500">Ubah latar belakang aplikasi dengan warna polos, gradient, link URL gambar, atau upload dari perangkat.</p>
+              </div>
+              <div class="flex flex-wrap gap-2">
+                ${[
+                  { id: 'default', label: 'Default' },
+                  { id: 'solid', label: 'Warna Polos' },
+                  { id: 'gradient', label: 'Gradient Warna' },
+                  { id: 'image', label: 'Gambar (Upload / Link)' }
+                ].map(m => `
+                  <button onclick="Admin.setBgType('${m.id}')" class="px-4 py-2 rounded-xl font-bold transition-colors ${cfg.bgType === m.id ? 'bg-navy-900 dark:bg-tech-600 text-white' : 'border border-slate-200 dark:border-navy-700'}">${m.label}</button>
+                `).join('')}
+              </div>
+
+              ${cfg.bgType === 'solid' ? `
+                <div class="flex flex-wrap items-center gap-3">
+                  <input id="th-bg-solid" type="color" value="${Security.escapeHTML(cfg.bgSolid || '#0f172a')}" onchange="Admin.saveBgSettings()" class="w-20 h-10 rounded-xl cursor-pointer" />
+                  <button onclick="Admin.saveBgSettings()" class="px-4 py-2.5 rounded-xl bg-tech-600 text-white font-bold">Simpan Warna Polos</button>
+                </div>
+              ` : ''}
+
+              ${cfg.bgType === 'gradient' ? `
+                <div class="space-y-4">
+                  <div class="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                    ${ThemeManager.bgPresets.map((bp, idx) => `
+                      <button onclick="Admin.applyBgPreset(${idx})" class="p-3 rounded-xl border border-slate-200 dark:border-navy-700 hover:border-tech-500 text-left space-y-2">
+                        <div class="h-8 rounded-lg" style="background:linear-gradient(${bp.angle}deg, ${bp.c1}, ${bp.c2})"></div>
+                        <div class="font-bold">${Security.escapeHTML(bp.name)}</div>
+                      </button>
+                    `).join('')}
+                  </div>
+                  <div class="grid grid-cols-1 sm:grid-cols-4 gap-3 items-end">
+                    <label class="block"><span class="block mb-1 font-semibold">Warna 1</span><input id="th-bg-g1" type="color" value="${Security.escapeHTML(cfg.bgGrad1 || '#0f172a')}" class="w-full h-10 rounded-xl cursor-pointer" /></label>
+                    <label class="block"><span class="block mb-1 font-semibold">Warna 2</span><input id="th-bg-g2" type="color" value="${Security.escapeHTML(cfg.bgGrad2 || '#0284c7')}" class="w-full h-10 rounded-xl cursor-pointer" /></label>
+                    <label class="block"><span class="block mb-1 font-semibold">Sudut (${cfg.bgGradAngle || 135}°)</span><input id="th-bg-angle" type="range" min="0" max="360" value="${cfg.bgGradAngle || 135}" class="w-full" /></label>
+                    <button onclick="Admin.saveBgSettings()" class="h-10 rounded-xl bg-tech-600 text-white font-bold">Terapkan Gradient</button>
+                  </div>
+                </div>
+              ` : ''}
+
+              ${cfg.bgType === 'image' ? `
+                <div class="space-y-4">
+                  <div class="grid grid-cols-1 md:grid-cols-2 gap-3 items-center">
+                    <input id="th-bg-img-url" value="${Security.escapeHTML(cfg.bgImage && !cfg.bgImage.startsWith('data:') ? cfg.bgImage : '')}" placeholder="Tempel Link URL Gambar (https://...)" class="px-3.5 py-2.5 rounded-xl border dark:bg-navy-950 dark:border-navy-700" />
+                    <label class="px-4 py-2.5 rounded-xl bg-tech-500/15 text-tech-600 dark:text-tech-400 font-bold text-center cursor-pointer hover:bg-tech-500/25">
+                      Upload Gambar dari Perangkat (maks 3 MB)
+                      <input type="file" accept="image/*" class="hidden" onchange="Admin.uploadBgImage(this)" />
+                    </label>
+                  </div>
+                  <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
+                    <label class="block"><span class="block mb-1 font-semibold">Overlay Gelap (${Math.round((cfg.bgOverlay ?? 0.35) * 100)}%)</span><input id="th-bg-overlay" type="range" min="0" max="0.85" step="0.05" value="${cfg.bgOverlay ?? 0.35}" class="w-full" /></label>
+                    <label class="block"><span class="block mb-1 font-semibold">Efek Blur (${cfg.bgBlur || 0}px)</span><input id="th-bg-blur" type="range" min="0" max="14" step="1" value="${cfg.bgBlur || 0}" class="w-full" /></label>
+                    <button onclick="Admin.saveBgSettings()" class="h-10 rounded-xl bg-tech-600 text-white font-bold">Simpan Background</button>
+                  </div>
+                  ${cfg.bgImage ? `<img src="${Security.sanitizeImageUrl(cfg.bgImage)}" class="h-32 w-full object-cover rounded-xl border border-slate-200 dark:border-navy-700" />` : ''}
+                </div>
+              ` : ''}
+            </div>
+          `;
+        }
+
+        if (tab === 'contact') {
+          const c = Store.contact;
+          const socials = Array.isArray(c.socials) ? c.socials : [];
+          return `
+            <div class="glass-card rounded-2xl p-6 space-y-4 text-xs">
+              <h3 class="font-display font-bold text-base">Pengaturan Isi Halaman Contact</h3>
+              <form onsubmit="Admin.saveContact(event)" class="grid grid-cols-1 md:grid-cols-2 gap-3">
+                <div>
+                  <label class="block text-[11px] font-semibold text-slate-500 mb-1">Label Kecil (Badge)</label>
+                  <input id="ct-cfg-badge" value="${Security.escapeHTML(c.badge || '')}" placeholder="Hubungi Saya" class="w-full px-3.5 py-2.5 rounded-xl border dark:bg-navy-950 dark:border-navy-700" />
+                </div>
+                <div>
+                  <label class="block text-[11px] font-semibold text-slate-500 mb-1">Judul Utama Halaman Contact</label>
+                  <input id="ct-cfg-heading" required value="${Security.escapeHTML(c.heading || '')}" placeholder="Mari Berkolaborasi..." class="w-full px-3.5 py-2.5 rounded-xl border dark:bg-navy-950 dark:border-navy-700" />
+                </div>
+                <div class="md:col-span-2">
+                  <label class="block text-[11px] font-semibold text-slate-500 mb-1">Deskripsi Halaman Contact</label>
+                  <textarea id="ct-cfg-desc" rows="2" class="w-full px-3.5 py-2.5 rounded-xl border dark:bg-navy-950 dark:border-navy-700">${Security.escapeHTML(c.description || '')}</textarea>
+                </div>
+                <div>
+                  <label class="block text-[11px] font-semibold text-slate-500 mb-1">Email Kontak</label>
+                  <input id="ct-cfg-email" type="email" value="${Security.escapeHTML(c.email || Store.profile.email || '')}" placeholder="email@domain.com" class="w-full px-3.5 py-2.5 rounded-xl border dark:bg-navy-950 dark:border-navy-700" />
+                </div>
+                <div>
+                  <label class="block text-[11px] font-semibold text-slate-500 mb-1">Instansi</label>
+                  <input id="ct-cfg-inst" value="${Security.escapeHTML(c.institution || Store.profile.institution || '')}" placeholder="Nama Instansi" class="w-full px-3.5 py-2.5 rounded-xl border dark:bg-navy-950 dark:border-navy-700" />
+                </div>
+                <div>
+                  <label class="block text-[11px] font-semibold text-slate-500 mb-1">Lokasi</label>
+                  <input id="ct-cfg-loc" value="${Security.escapeHTML(c.location || Store.profile.location || '')}" placeholder="Kota, Provinsi" class="w-full px-3.5 py-2.5 rounded-xl border dark:bg-navy-950 dark:border-navy-700" />
+                </div>
+                <div>
+                  <label class="block text-[11px] font-semibold text-slate-500 mb-1">Jam Layanan / Operasional (opsional)</label>
+                  <input id="ct-cfg-hours" value="${Security.escapeHTML(c.hours || '')}" placeholder="Senin - Jumat, 08.00 - 16.00 WITA" class="w-full px-3.5 py-2.5 rounded-xl border dark:bg-navy-950 dark:border-navy-700" />
+                </div>
+                <div>
+                  <label class="block text-[11px] font-semibold text-slate-500 mb-1">Nomor WhatsApp (format 628xxx, kosongkan jika disembunyikan)</label>
+                  <input id="ct-cfg-wa" value="${Security.escapeHTML(c.whatsapp || '')}" placeholder="6281234567890" class="w-full px-3.5 py-2.5 rounded-xl border dark:bg-navy-950 dark:border-navy-700" />
+                </div>
+                <div>
+                  <label class="block text-[11px] font-semibold text-slate-500 mb-1">Teks Tampilan WhatsApp (opsional)</label>
+                  <input id="ct-cfg-walabel" value="${Security.escapeHTML(c.whatsappLabel || '')}" placeholder="+62 812-3456-7890" class="w-full px-3.5 py-2.5 rounded-xl border dark:bg-navy-950 dark:border-navy-700" />
+                </div>
+                <div>
+                  <label class="block text-[11px] font-semibold text-slate-500 mb-1">Judul Formulir Pesan</label>
+                  <input id="ct-cfg-formtitle" value="${Security.escapeHTML(c.formTitle || 'Kirim Pesan Langsung')}" placeholder="Kirim Pesan Langsung" class="w-full px-3.5 py-2.5 rounded-xl border dark:bg-navy-950 dark:border-navy-700" />
+                </div>
+                <div class="flex items-center pt-5">
+                  <label class="flex items-center gap-2 font-semibold cursor-pointer">
+                    <input id="ct-cfg-showform" type="checkbox" ${c.showForm !== false ? 'checked' : ''} />
+                    <span>Tampilkan Formulir Kirim Pesan</span>
+                  </label>
+                </div>
+                <button type="submit" class="md:col-span-2 py-2.5 rounded-xl bg-navy-900 dark:bg-tech-600 text-white font-bold">Simpan Isi Halaman Contact</button>
+              </form>
+            </div>
+
+            <!-- Kelola Tautan Media Sosial di Contact -->
+            <div class="glass-card rounded-2xl p-6 space-y-4 text-xs">
+              <h3 class="font-display font-bold text-base">Media Sosial &amp; Tautan Kontak</h3>
+              <form onsubmit="Admin.addContactSocial(event)" class="grid grid-cols-1 sm:grid-cols-4 gap-2">
+                <input id="soc-label" required placeholder="Nama (mis. YouTube / LinkedIn)" class="px-3 py-2 rounded-xl border dark:bg-navy-950 dark:border-navy-700" />
+                <input id="soc-url" required placeholder="https://..." class="sm:col-span-2 px-3 py-2 rounded-xl border dark:bg-navy-950 dark:border-navy-700" />
+                <button type="submit" class="py-2 rounded-xl bg-tech-600 text-white font-bold">+ Tambah Tautan</button>
+              </form>
+              <div class="space-y-2">
+                ${socials.length ? socials.map(s => `
+                  <div class="p-2.5 rounded-xl bg-slate-50 dark:bg-navy-950/60 flex items-center justify-between gap-2">
+                    <div class="min-w-0 truncate"><strong>${Security.escapeHTML(s.label)}</strong> <span class="text-slate-400">(${Security.escapeHTML(s.url)})</span></div>
+                    <button onclick="Admin.deleteContactSocial('${Security.escapeHTML(s.id)}')" class="px-2.5 py-1 rounded bg-rose-500/15 text-rose-600 font-bold shrink-0">Hapus</button>
+                  </div>
+                `).join('') : '<p class="text-slate-400">Belum ada tautan media sosial.</p>'}
+              </div>
+            </div>
+
+            <!-- Daftar Pesan Masuk -->
+            <div class="glass-card rounded-2xl p-6 space-y-3 text-xs">
+              <h3 class="font-display font-bold text-base">Pesan Masuk dari Pengunjung (${Store.messages.length})</h3>
+              <div class="space-y-2">
+                ${Store.messages.length ? Store.messages.map(m => `
+                  <div class="p-3.5 rounded-xl bg-slate-50 dark:bg-navy-950/60 flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+                    <div class="space-y-1">
+                      <div class="font-bold text-navy-900 dark:text-white">${Security.escapeHTML(m.subject)}</div>
+                      <div class="text-[11px] text-tech-500">${Security.escapeHTML(m.name)} (${Security.escapeHTML(m.email)}) &bull; ${Security.escapeHTML(m.date)}</div>
+                      <p class="text-slate-600 dark:text-slate-300">${Security.escapeHTML(m.body)}</p>
+                    </div>
+                    <button onclick="Admin.deleteMessage('${Security.escapeHTML(m.id)}')" class="px-3 py-1.5 rounded-lg bg-rose-500/15 text-rose-600 font-bold self-start shrink-0">Hapus</button>
+                  </div>
+                `).join('') : '<p class="text-slate-400">Belum ada pesan masuk dari pengunjung.</p>'}
+              </div>
+            </div>
+          `;
+        }
+
+        if (tab === 'profile') {
+          const p = Store.profile;
+          return `
+            <!-- 1. Biodata, Moto & Filosofi Mengajar (Bagian Atas About Me & Hero) -->
+            <div class="glass-card rounded-2xl p-6 space-y-4 text-xs">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 class="font-display font-bold text-base">1. Identitas, Deskripsi, Moto &amp; Filosofi (About Me)</h3>
+                  <p class="text-slate-500">Seluruh informasi utama pada bagian atas halaman About Me dan Hero Homepage.</p>
+                </div>
+                <button type="button" onclick="Router.navigate('about')" class="px-3.5 py-2 rounded-xl bg-tech-500/15 text-tech-600 dark:text-tech-400 font-bold hover:bg-tech-500/25">Lihat Halaman About Me →</button>
+              </div>
+              <form onsubmit="Admin.saveProfile(event)" class="grid grid-cols-1 md:grid-cols-2 gap-3">
+                <div>
+                  <label class="block text-[11px] font-semibold text-slate-500 mb-1">Nama Lengkap &amp; Gelar</label>
+                  <input id="pr-owner-name" required value="${Security.escapeHTML(p.name)}" placeholder="Nama Lengkap" class="w-full px-3.5 py-2.5 rounded-xl border dark:bg-navy-950 dark:border-navy-700" />
+                </div>
+                <div>
+                  <label class="block text-[11px] font-semibold text-slate-500 mb-1">Profesi / Jabatan</label>
+                  <input id="pr-owner-role" required value="${Security.escapeHTML(p.role)}" placeholder="Profesi" class="w-full px-3.5 py-2.5 rounded-xl border dark:bg-navy-950 dark:border-navy-700" />
+                </div>
+                <div>
+                  <label class="block text-[11px] font-semibold text-slate-500 mb-1">Instansi / Sekolah</label>
+                  <input id="pr-owner-inst" required value="${Security.escapeHTML(p.institution)}" placeholder="Nama Sekolah / Instansi" class="w-full px-3.5 py-2.5 rounded-xl border dark:bg-navy-950 dark:border-navy-700" />
+                </div>
+                <div>
+                  <label class="block text-[11px] font-semibold text-slate-500 mb-1">Email</label>
+                  <input id="pr-owner-email" type="email" required value="${Security.escapeHTML(p.email)}" placeholder="Alamat Email" class="w-full px-3.5 py-2.5 rounded-xl border dark:bg-navy-950 dark:border-navy-700" />
+                </div>
+                <div>
+                  <label class="block text-[11px] font-semibold text-slate-500 mb-1">Lokasi</label>
+                  <input id="pr-owner-location" required value="${Security.escapeHTML(p.location)}" placeholder="Kota, Provinsi, Negara" class="w-full px-3.5 py-2.5 rounded-xl border dark:bg-navy-950 dark:border-navy-700" />
+                </div>
+                <div>
+                  <label class="block text-[11px] font-semibold text-slate-500 mb-1">Foto Profil (URL atau Upload dari Perangkat)</label>
+                  <div class="flex gap-2">
+                    <input id="pr-owner-avatar" value="${Security.escapeHTML(p.avatar)}" placeholder="URL Foto Profil" class="flex-1 px-3.5 py-2.5 rounded-xl border dark:bg-navy-950 dark:border-navy-700" />
+                    <label class="px-3.5 py-2.5 rounded-xl bg-tech-500/15 text-tech-600 dark:text-tech-400 font-bold cursor-pointer hover:bg-tech-500/25 shrink-0 flex items-center">
+                      Upload
+                      <input type="file" accept="image/*" class="hidden" onchange="Admin.uploadProfileAvatar(this)" />
+                    </label>
+                  </div>
+                </div>
+                <div class="md:col-span-2">
+                  <label class="block text-[11px] font-semibold text-slate-500 mb-1">Deskripsi Diri (Bio Singkat)</label>
+                  <textarea id="pr-owner-bio" rows="2" class="w-full px-3.5 py-2.5 rounded-xl border dark:bg-navy-950 dark:border-navy-700">${Security.escapeHTML(p.shortBio)}</textarea>
+                </div>
+                <div class="md:col-span-2">
+                  <label class="block text-[11px] font-semibold text-slate-500 mb-1">Filosofi Mengajar (Tampil di About Me)</label>
+                  <textarea id="pr-owner-philosophy" rows="2" placeholder="Tulis kutipan filosofi mengajar Anda..." class="w-full px-3.5 py-2.5 rounded-xl border dark:bg-navy-950 dark:border-navy-700">${Security.escapeHTML(p.philosophy || '')}</textarea>
+                </div>
+                <div class="md:col-span-2">
+                  <label class="block text-[11px] font-semibold text-slate-500 mb-1">Moto Pribadi (Tampil di Homepage)</label>
+                  <textarea id="pr-owner-motto" rows="2" placeholder="Tulis moto pribadi Anda..." class="w-full px-3.5 py-2.5 rounded-xl border dark:bg-navy-950 dark:border-navy-700">${Security.escapeHTML(p.motto || '')}</textarea>
+                </div>
+                <button type="submit" class="md:col-span-2 py-2.5 rounded-xl bg-navy-900 dark:bg-tech-600 text-white font-bold">Simpan Identitas, Filosofi &amp; Moto</button>
+              </form>
+            </div>
+
+            <!-- 2. Pengaturan Visi & Misi (Aktif/Nonaktif & Edit Isi) -->
+            <div class="glass-card rounded-2xl p-6 space-y-4 text-xs">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 class="font-display font-bold text-base">2. Visi &amp; Misi (Halaman About Me)</h3>
+                  <p class="text-slate-500">Aktifkan atau nonaktifkan tampilan Visi &amp; Misi serta ubah, tambah, atau hapus poin misinya.</p>
+                </div>
+                <div class="flex flex-wrap gap-2">
+                  <button type="button" onclick="Admin.toggleVisionMission('showVision')" class="px-3 py-1.5 rounded-xl font-bold transition-colors ${p.showVision !== false ? 'bg-emerald-500/20 text-emerald-600 dark:text-emerald-400' : 'bg-rose-500/20 text-rose-600 dark:text-rose-400'}">
+                    Visi: ${p.showVision !== false ? 'Aktif' : 'Nonaktif'}
+                  </button>
+                  <button type="button" onclick="Admin.toggleVisionMission('showMission')" class="px-3 py-1.5 rounded-xl font-bold transition-colors ${p.showMission !== false ? 'bg-emerald-500/20 text-emerald-600 dark:text-emerald-400' : 'bg-rose-500/20 text-rose-600 dark:text-rose-400'}">
+                    Misi: ${p.showMission !== false ? 'Aktif' : 'Nonaktif'}
+                  </button>
+                </div>
+              </div>
+              <form onsubmit="Admin.saveVisionMission(event)" class="space-y-3">
+                <div>
+                  <label class="block text-[11px] font-semibold text-slate-500 mb-1">Isi Visi Pribadi</label>
+                  <textarea id="vm-vision" rows="2" placeholder="Tulis visi pribadi Anda..." class="w-full px-3.5 py-2.5 rounded-xl border dark:bg-navy-950 dark:border-navy-700">${Security.escapeHTML(p.vision || '')}</textarea>
+                </div>
+                <div>
+                  <label class="block text-[11px] font-semibold text-slate-500 mb-1">Daftar Poin Misi Utama (satu poin misi per baris)</label>
+                  <textarea id="vm-missions" rows="4" placeholder="Poin misi 1&#10;Poin misi 2&#10;Poin misi 3" class="w-full px-3.5 py-2.5 rounded-xl border dark:bg-navy-950 dark:border-navy-700">${Security.escapeHTML((p.missions || []).join('\n'))}</textarea>
+                </div>
+                <button type="submit" class="w-full py-2.5 rounded-xl bg-navy-900 dark:bg-tech-600 text-white font-bold">Simpan Visi &amp; Misi</button>
+              </form>
+            </div>
+
+            <!-- 3. Riwayat Pendidikan (Tambah, Edit, Geser Urutan, Hapus) -->
+            <div class="glass-card rounded-2xl p-6 space-y-4 text-xs">
+              <h3 class="font-display font-bold text-base">3. Tab Pendidikan (Tambah / Edit / Hapus)</h3>
+              <form onsubmit="Admin.addEducation(event)" class="grid grid-cols-1 md:grid-cols-2 gap-3">
+                <input id="edu-period" required placeholder="Tahun / Periode (mis. 2019 - 2021)" class="px-3.5 py-2.5 rounded-xl border dark:bg-navy-950 dark:border-navy-700" />
+                <input id="edu-title" required placeholder="Jenjang / Gelar & Jurusan" class="px-3.5 py-2.5 rounded-xl border dark:bg-navy-950 dark:border-navy-700" />
+                <input id="edu-place" required placeholder="Nama Universitas / Sekolah" class="px-3.5 py-2.5 rounded-xl border dark:bg-navy-950 dark:border-navy-700" />
+                <input id="edu-note" placeholder="Keterangan / Fokus Riset (opsional)" class="px-3.5 py-2.5 rounded-xl border dark:bg-navy-950 dark:border-navy-700" />
+                <button type="submit" class="md:col-span-2 py-2.5 rounded-xl bg-tech-600 text-white font-bold">+ Tambah Riwayat Pendidikan</button>
+              </form>
+              <div class="space-y-2">
+                ${(p.education || []).length ? (p.education || []).map((ed, idx) => `
+                  <div class="p-3 rounded-xl bg-slate-50 dark:bg-navy-950/60 flex flex-wrap items-center justify-between gap-2">
+                    <div class="min-w-0 flex-1">
+                      <div class="font-bold">${Security.escapeHTML(ed.title)} <span class="text-tech-500 font-mono">(${Security.escapeHTML(ed.period)})</span></div>
+                      <div class="text-slate-500">${Security.escapeHTML(ed.place)} ${ed.note ? '• ' + Security.escapeHTML(ed.note) : ''}</div>
+                    </div>
+                    <div class="flex gap-1 shrink-0">
+                      <button type="button" onclick="Admin.openEditEducationModal(${idx})" class="px-2.5 py-1 rounded bg-tech-500/15 text-tech-600 dark:text-tech-400 font-bold">Edit</button>
+                      <button type="button" onclick="Admin.moveEducation(${idx},-1)" class="px-2 py-1 rounded bg-slate-200 dark:bg-navy-800">↑</button>
+                      <button type="button" onclick="Admin.moveEducation(${idx},1)" class="px-2 py-1 rounded bg-slate-200 dark:bg-navy-800">↓</button>
+                      <button type="button" onclick="Admin.deleteEducation(${idx})" class="px-2.5 py-1 rounded bg-rose-500/15 text-rose-600 font-bold">Hapus</button>
+                    </div>
+                  </div>
+                `).join('') : '<p class="text-slate-400 text-center py-3">Belum ada data pendidikan.</p>'}
+              </div>
+            </div>
+
+            <!-- 4. Riwayat Pengalaman (Tambah, Edit, Geser Urutan, Hapus) -->
+            <div class="glass-card rounded-2xl p-6 space-y-4 text-xs">
+              <h3 class="font-display font-bold text-base">4. Tab Pengalaman Mengajar &amp; Profesional (Tambah / Edit / Hapus)</h3>
+              <form onsubmit="Admin.addExperience(event)" class="grid grid-cols-1 md:grid-cols-2 gap-3">
+                <input id="exp-period" required placeholder="Tahun / Periode (mis. 2021 - Sekarang)" class="px-3.5 py-2.5 rounded-xl border dark:bg-navy-950 dark:border-navy-700" />
+                <input id="exp-title" required placeholder="Jabatan / Peran (mis. Guru Fisika & Matematika)" class="px-3.5 py-2.5 rounded-xl border dark:bg-navy-950 dark:border-navy-700" />
+                <input id="exp-place" required placeholder="Nama Instansi / Sekolah / Lembaga" class="px-3.5 py-2.5 rounded-xl border dark:bg-navy-950 dark:border-navy-700" />
+                <input id="exp-note" placeholder="Deskripsi Tugas / Pencapaian (opsional)" class="px-3.5 py-2.5 rounded-xl border dark:bg-navy-950 dark:border-navy-700" />
+                <button type="submit" class="md:col-span-2 py-2.5 rounded-xl bg-tech-600 text-white font-bold">+ Tambah Riwayat Pengalaman</button>
+              </form>
+              <div class="space-y-2">
+                ${(p.experience || []).length ? (p.experience || []).map((ex, idx) => `
+                  <div class="p-3 rounded-xl bg-slate-50 dark:bg-navy-950/60 flex flex-wrap items-center justify-between gap-2">
+                    <div class="min-w-0 flex-1">
+                      <div class="font-bold">${Security.escapeHTML(ex.title)} <span class="text-accent-500 font-mono">(${Security.escapeHTML(ex.period)})</span></div>
+                      <div class="text-slate-500">${Security.escapeHTML(ex.place)} ${ex.note ? '• ' + Security.escapeHTML(ex.note) : ''}</div>
+                    </div>
+                    <div class="flex gap-1 shrink-0">
+                      <button type="button" onclick="Admin.openEditExperienceModal(${idx})" class="px-2.5 py-1 rounded bg-tech-500/15 text-tech-600 dark:text-tech-400 font-bold">Edit</button>
+                      <button type="button" onclick="Admin.moveExperience(${idx},-1)" class="px-2 py-1 rounded bg-slate-200 dark:bg-navy-800">↑</button>
+                      <button type="button" onclick="Admin.moveExperience(${idx},1)" class="px-2 py-1 rounded bg-slate-200 dark:bg-navy-800">↓</button>
+                      <button type="button" onclick="Admin.deleteExperience(${idx})" class="px-2.5 py-1 rounded bg-rose-500/15 text-rose-600 font-bold">Hapus</button>
+                    </div>
+                  </div>
+                `).join('') : '<p class="text-slate-400 text-center py-3">Belum ada data pengalaman.</p>'}
+              </div>
+            </div>
+
+            <!-- 5. Keahlian / Skills (Tambah, Edit, Geser Urutan, Hapus) -->
+            <div class="glass-card rounded-2xl p-6 space-y-4 text-xs">
+              <h3 class="font-display font-bold text-base">5. Tab Keahlian &amp; Kompetensi (Tambah / Edit / Hapus)</h3>
+              <form onsubmit="Admin.addSkill(event)" class="grid grid-cols-1 sm:grid-cols-4 gap-3">
+                <input id="sk-name" required placeholder="Nama Keahlian (mis. Fisika Komputasi)" class="sm:col-span-2 px-3.5 py-2.5 rounded-xl border dark:bg-navy-950 dark:border-navy-700" />
+                <input id="sk-level" type="number" min="1" max="100" value="90" required placeholder="Tingkat (%)" class="px-3.5 py-2.5 rounded-xl border dark:bg-navy-950 dark:border-navy-700" />
+                <button type="submit" class="py-2.5 rounded-xl bg-tech-600 text-white font-bold">+ Tambah Keahlian</button>
+              </form>
+              <div class="space-y-2">
+                ${(p.skills || []).length ? (p.skills || []).map((sk, idx) => `
+                  <div class="p-3 rounded-xl bg-slate-50 dark:bg-navy-950/60 flex flex-wrap items-center justify-between gap-2">
+                    <div class="flex-1 min-w-[200px]">
+                      <div class="flex justify-between font-bold mb-1">
+                        <span>${Security.escapeHTML(sk.name)}</span>
+                        <span class="text-tech-500">${sk.level}%</span>
+                      </div>
+                      <div class="h-1.5 rounded-full bg-slate-200 dark:bg-navy-800 overflow-hidden">
+                        <div class="h-full bg-tech-500 rounded-full" style="width:${Math.max(0, Math.min(100, Number(sk.level) || 0))}%"></div>
+                      </div>
+                    </div>
+                    <div class="flex gap-1 shrink-0">
+                      <button type="button" onclick="Admin.openEditSkillModal(${idx})" class="px-2.5 py-1 rounded bg-tech-500/15 text-tech-600 dark:text-tech-400 font-bold">Edit</button>
+                      <button type="button" onclick="Admin.moveSkill(${idx},-1)" class="px-2 py-1 rounded bg-slate-200 dark:bg-navy-800">↑</button>
+                      <button type="button" onclick="Admin.moveSkill(${idx},1)" class="px-2 py-1 rounded bg-slate-200 dark:bg-navy-800">↓</button>
+                      <button type="button" onclick="Admin.deleteSkill(${idx})" class="px-2.5 py-1 rounded bg-rose-500/15 text-rose-600 font-bold">Hapus</button>
+                    </div>
+                  </div>
+                `).join('') : '<p class="text-slate-400 text-center py-3">Belum ada data keahlian.</p>'}
+              </div>
+            </div>
+
+            <!-- 6. Sertifikasi & Prestasi (Tambah, Edit, Hapus) -->
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-6 text-xs">
+              <!-- Sertifikasi -->
+              <div class="glass-card rounded-2xl p-6 space-y-4">
+                <h3 class="font-display font-bold text-base">6A. Daftar Sertifikasi (Tambah / Edit / Hapus)</h3>
+                <form onsubmit="Admin.addCertOrAch(event, 'certifications')" class="flex gap-2">
+                  <input id="inp-certifications" required placeholder="Nama sertifikasi baru..." class="flex-1 px-3.5 py-2.5 rounded-xl border dark:bg-navy-950 dark:border-navy-700" />
+                  <button type="submit" class="px-4 py-2.5 rounded-xl bg-tech-600 text-white font-bold shrink-0">+ Tambah</button>
+                </form>
+                <div class="space-y-2">
+                  ${(p.certifications || []).length ? (p.certifications || []).map((c, idx) => `
+                    <div class="p-3 rounded-xl bg-slate-50 dark:bg-navy-950/60 flex items-center justify-between gap-2">
+                      <span class="flex-1">${Security.escapeHTML(c)}</span>
+                      <div class="flex gap-1 shrink-0">
+                        <button type="button" onclick="Admin.openEditCertOrAchModal('certifications', ${idx})" class="px-2 py-1 rounded bg-tech-500/15 text-tech-600 dark:text-tech-400 font-bold">Edit</button>
+                        <button type="button" onclick="Admin.deleteCertOrAch('certifications', ${idx})" class="px-2 py-1 rounded bg-rose-500/15 text-rose-600 font-bold">Hapus</button>
+                      </div>
+                    </div>
+                  `).join('') : '<p class="text-slate-400 text-center py-3">Belum ada sertifikasi.</p>'}
+                </div>
+              </div>
+
+              <!-- Prestasi & Penghargaan -->
+              <div class="glass-card rounded-2xl p-6 space-y-4">
+                <h3 class="font-display font-bold text-base">6B. Prestasi &amp; Penghargaan (Tambah / Edit / Hapus)</h3>
+                <form onsubmit="Admin.addCertOrAch(event, 'achievements')" class="flex gap-2">
+                  <input id="inp-achievements" required placeholder="Nama prestasi / penghargaan..." class="flex-1 px-3.5 py-2.5 rounded-xl border dark:bg-navy-950 dark:border-navy-700" />
+                  <button type="submit" class="px-4 py-2.5 rounded-xl bg-accent-500 text-white font-bold shrink-0">+ Tambah</button>
+                </form>
+                <div class="space-y-2">
+                  ${(p.achievements || []).length ? (p.achievements || []).map((ac, idx) => `
+                    <div class="p-3 rounded-xl bg-slate-50 dark:bg-navy-950/60 flex items-center justify-between gap-2">
+                      <span class="flex-1">${Security.escapeHTML(ac)}</span>
+                      <div class="flex gap-1 shrink-0">
+                        <button type="button" onclick="Admin.openEditCertOrAchModal('achievements', ${idx})" class="px-2 py-1 rounded bg-tech-500/15 text-tech-600 dark:text-tech-400 font-bold">Edit</button>
+                        <button type="button" onclick="Admin.deleteCertOrAch('achievements', ${idx})" class="px-2 py-1 rounded bg-rose-500/15 text-rose-600 font-bold">Hapus</button>
+                      </div>
+                    </div>
+                  `).join('') : '<p class="text-slate-400 text-center py-3">Belum ada prestasi.</p>'}
+                </div>
+              </div>
+            </div>
+
+            <!-- Keamanan Akun Admin (Ubah Username & Password) -->
+            <div class="glass-card rounded-2xl p-6 space-y-4 text-xs">
+              <h3 class="font-display font-bold text-base">Keamanan Akun Admin (Ubah Username &amp; Password)</h3>
+              <form onsubmit="Admin.saveCredentials(event)" class="grid grid-cols-1 md:grid-cols-2 gap-3">
+                <input id="cred-user" required value="${Security.escapeHTML(Store.auth.username || 'admin')}" placeholder="Username Baru" class="px-3.5 py-2.5 rounded-xl border dark:bg-navy-950 dark:border-navy-700" />
+                <input id="cred-cur" type="password" required placeholder="Password Saat Ini (wajib untuk verifikasi)" class="px-3.5 py-2.5 rounded-xl border dark:bg-navy-950 dark:border-navy-700" />
+                <input id="cred-new" type="password" placeholder="Password Baru (kosongkan jika tidak diubah)" class="px-3.5 py-2.5 rounded-xl border dark:bg-navy-950 dark:border-navy-700" />
+                <input id="cred-conf" type="password" placeholder="Konfirmasi Password Baru" class="px-3.5 py-2.5 rounded-xl border dark:bg-navy-950 dark:border-navy-700" />
+                <button type="submit" class="md:col-span-2 py-2.5 rounded-xl bg-navy-900 dark:bg-tech-600 text-white font-bold">Perbarui Username &amp; Password</button>
+              </form>
+            </div>
+
+            <!-- Backup & Restore -->
+            <div class="glass-card rounded-2xl p-6 flex flex-wrap items-center justify-between gap-4 text-xs">
+              <div>
+                <h3 class="font-display font-bold text-base">Backup &amp; Restore Database JSON</h3>
+                <p class="text-slate-500">Unduh seluruh data website atau pulihkan dari file backup.</p>
+              </div>
+              <div class="flex gap-2">
+                <button onclick="Admin.exportBackup()" class="px-4 py-2.5 rounded-xl bg-emerald-600 text-white font-bold">Unduh Backup JSON</button>
+                <label class="px-4 py-2.5 rounded-xl border border-slate-300 dark:border-navy-700 font-bold cursor-pointer">
+                  Restore JSON <input type="file" accept="application/json" class="hidden" onchange="Admin.importBackup(this)" />
+                </label>
+              </div>
+            </div>
+          `;
+        }
+
+        return '';
+      },
+
+      /* ---- Gallery Handlers ---- */
+      onGalleryUrlInput(val) {
+        const clean = val.trim();
+        Pages.state.tempGalleryImage = clean;
+        const yt = Security.parseYouTube(clean);
+        const typeSelect = document.getElementById('gal-media-type');
+        if (yt && typeSelect) {
+          typeSelect.value = 'video';
+        }
+        const img = document.getElementById('gal-preview');
+        if (img && clean) {
+          img.src = Security.sanitizeImageUrl(clean);
+          img.classList.remove('hidden');
+        }
+      },
+
+      async uploadGalleryImage(input) {
+        if (!Security.requireAuth()) return;
+        try {
+          const dataUrl = await UI.readImageFile(input.files[0], 3);
+          Pages.state.tempGalleryImage = dataUrl;
+          const img = document.getElementById('gal-preview');
+          if (img) {
+            img.src = dataUrl;
+            img.classList.remove('hidden');
+          }
+          UI.toast('Foto berhasil dipilih! Lengkapi judul lalu klik Tambahkan ke Galeri.', 'success');
+        } catch (err) {
+          UI.toast(String(err), 'error');
+        }
+        input.value = '';
+      },
+
+      addGalleryItem(e) {
+        e.preventDefault();
+        if (!Security.requireAuth()) return;
+        const title = document.getElementById('gal-title').value.trim();
+        const urlInput = document.getElementById('gal-url').value.trim();
+        const image = Pages.state.tempGalleryImage || urlInput;
+        let mediaType = document.getElementById('gal-media-type')?.value || 'image';
+
+        if (!image) {
+          UI.toast('Silakan unggah foto atau masukkan link YouTube / Google Drive / URL terlebih dahulu.', 'error');
+          return;
+        }
+
+        // Otomatis set mediaType ke video jika link berasal dari YouTube
+        if (Security.parseYouTube(image)) {
+          mediaType = 'video';
+        }
+
+        const category = document.getElementById('gal-cat').value.trim() || 'Umum';
+        const date = document.getElementById('gal-date').value || new Date().toISOString().slice(0, 10);
+        const caption = document.getElementById('gal-caption').value.trim();
+
+        Store.gallery.unshift({
+          id: 'gal-' + Date.now(),
+          title,
+          mediaType,
+          category,
+          date,
+          caption,
+          image
+        });
+        Pages.state.tempGalleryImage = '';
+        Store.save();
+        Store.logActivity(`${mediaType === 'video' ? 'Video' : 'Foto'} galeri baru ditambahkan: ` + title);
+        UI.toast(`${mediaType === 'video' ? 'Video' : 'Foto'} berhasil ditambahkan ke Galeri!`, 'success');
+        Router.render();
+      },
+
+      moveGalleryItem(idx, dir) {
+        if (!Security.requireAuth()) return;
+        const swap = idx + dir;
+        if (swap < 0 || swap >= Store.gallery.length) return;
+        const tmp = Store.gallery[idx];
+        Store.gallery[idx] = Store.gallery[swap];
+        Store.gallery[swap] = tmp;
+        Store.save();
+        Router.render();
+      },
+
+      deleteGalleryItem(id) {
+        if (!Security.requireAuth()) return;
+        UI.confirm('Hapus Media Galeri', 'Item ini akan dihapus permanen dari galeri. Lanjutkan?', () => {
+          Store.data.gallery = Store.gallery.filter(x => x.id !== id);
+          Store.save();
+          Router.render();
+          UI.toast('Item galeri dihapus.', 'success');
+        });
+      },
+
+      /* ---- Profile & About Me Handlers ---- */
+      async uploadProfileAvatar(input) {
+        if (!Security.requireAuth()) return;
+        try {
+          const dataUrl = await UI.readImageFile(input.files[0], 3);
+          const inp = document.getElementById('pr-owner-avatar');
+          if (inp) inp.value = dataUrl;
+          Store.profile.avatar = dataUrl;
+          Store.save();
+          UI.renderFooter();
+          UI.toast('Foto profil & logo aplikasi berhasil diperbarui!', 'success');
+        } catch (err) {
+          UI.toast(String(err), 'error');
+        }
+        input.value = '';
+      },
+
+      saveProfile(e) {
+        e.preventDefault();
+        if (!Security.requireAuth()) return;
+        Store.profile.name = document.getElementById('pr-owner-name').value.trim();
+        Store.profile.role = document.getElementById('pr-owner-role').value.trim();
+        Store.profile.institution = document.getElementById('pr-owner-inst').value.trim();
+        Store.profile.email = document.getElementById('pr-owner-email').value.trim();
+        Store.profile.location = document.getElementById('pr-owner-location').value.trim();
+        Store.profile.avatar = document.getElementById('pr-owner-avatar').value.trim() || Store.profile.avatar;
+        Store.profile.shortBio = document.getElementById('pr-owner-bio').value.trim();
+        Store.profile.philosophy = document.getElementById('pr-owner-philosophy').value.trim();
+        Store.profile.motto = document.getElementById('pr-owner-motto').value.trim();
+        Store.save();
+        Store.logActivity('Profil utama, filosofi mengajar & moto diperbarui.');
+        UI.renderFooter();
+        UI.toast('Profil, Filosofi & Moto berhasil disimpan!', 'success');
+      },
+
+      toggleVisionMission(field) {
+        if (!Security.requireAuth()) return;
+        Store.profile[field] = Store.profile[field] === false ? true : false;
+        Store.save();
+        Store.logActivity(`Tampilan ${field === 'showVision' ? 'Visi' : 'Misi'} diubah menjadi ${Store.profile[field] ? 'Aktif' : 'Nonaktif'}.`);
+        UI.toast(`${field === 'showVision' ? 'Visi' : 'Misi'} sekarang ${Store.profile[field] ? 'AKTIF' : 'NONAKTIF'}.`, 'info');
+        Router.render();
+      },
+
+      saveVisionMission(e) {
+        e.preventDefault();
+        if (!Security.requireAuth()) return;
+        Store.profile.vision = document.getElementById('vm-vision').value.trim();
+        Store.profile.missions = document.getElementById('vm-missions').value
+          .split('\n')
+          .map(line => line.trim())
+          .filter(Boolean);
+        Store.save();
+        Store.logActivity('Isi Visi & Misi diperbarui.');
+        UI.toast('Visi & Misi berhasil disimpan!', 'success');
+      },
+
+      /* Pendidikan CRUD */
+      addEducation(e) {
+        e.preventDefault();
+        if (!Security.requireAuth()) return;
+        if (!Array.isArray(Store.profile.education)) Store.profile.education = [];
+        Store.profile.education.unshift({
+          id: 'edu-' + Date.now(),
+          period: document.getElementById('edu-period').value.trim(),
+          title: document.getElementById('edu-title').value.trim(),
+          place: document.getElementById('edu-place').value.trim(),
+          note: document.getElementById('edu-note').value.trim()
+        });
+        Store.save();
+        Store.logActivity('Riwayat pendidikan baru ditambahkan.');
+        UI.toast('Riwayat pendidikan berhasil ditambahkan!', 'success');
+        Router.render();
+      },
+
+      openEditEducationModal(idx) {
+        if (!Security.requireAuth()) return;
+        const ed = (Store.profile.education || [])[idx];
+        if (!ed) return;
+        UI.openModal('Edit Riwayat Pendidikan', `
+          <form onsubmit="Admin.saveEditEducation(event, ${idx})" class="space-y-3 text-xs">
+            <div>
+              <label class="block font-semibold mb-1">Periode / Tahun</label>
+              <input id="ed-edit-period" required value="${Security.escapeHTML(ed.period)}" class="w-full px-3.5 py-2.5 rounded-xl border dark:bg-navy-950 dark:border-navy-700" />
+            </div>
+            <div>
+              <label class="block font-semibold mb-1">Jenjang / Gelar &amp; Jurusan</label>
+              <input id="ed-edit-title" required value="${Security.escapeHTML(ed.title)}" class="w-full px-3.5 py-2.5 rounded-xl border dark:bg-navy-950 dark:border-navy-700" />
+            </div>
+            <div>
+              <label class="block font-semibold mb-1">Nama Universitas / Sekolah</label>
+              <input id="ed-edit-place" required value="${Security.escapeHTML(ed.place)}" class="w-full px-3.5 py-2.5 rounded-xl border dark:bg-navy-950 dark:border-navy-700" />
+            </div>
+            <div>
+              <label class="block font-semibold mb-1">Keterangan (opsional)</label>
+              <input id="ed-edit-note" value="${Security.escapeHTML(ed.note || '')}" class="w-full px-3.5 py-2.5 rounded-xl border dark:bg-navy-950 dark:border-navy-700" />
+            </div>
+            <button type="submit" class="w-full py-2.5 rounded-xl bg-navy-900 dark:bg-tech-600 text-white font-bold">Simpan Perubahan Pendidikan</button>
+          </form>
+        `, 'max-w-lg');
+      },
+
+      saveEditEducation(e, idx) {
+        e.preventDefault();
+        if (!Security.requireAuth()) return;
+        const ed = (Store.profile.education || [])[idx];
+        if (!ed) return;
+        ed.period = document.getElementById('ed-edit-period').value.trim();
+        ed.title = document.getElementById('ed-edit-title').value.trim();
+        ed.place = document.getElementById('ed-edit-place').value.trim();
+        ed.note = document.getElementById('ed-edit-note').value.trim();
+        Store.save();
+        UI.closeModal();
+        UI.toast('Riwayat pendidikan diperbarui!', 'success');
+        Router.render();
+      },
+
+      moveEducation(idx, dir) {
+        if (!Security.requireAuth()) return;
+        const arr = Store.profile.education || [];
+        const swap = idx + dir;
+        if (swap < 0 || swap >= arr.length) return;
+        [arr[idx], arr[swap]] = [arr[swap], arr[idx]];
+        Store.save();
+        Router.render();
+      },
+
+      deleteEducation(idx) {
+        if (!Security.requireAuth()) return;
+        UI.confirm('Hapus Pendidikan', 'Riwayat pendidikan ini akan dihapus permanen. Lanjutkan?', () => {
+          Store.profile.education.splice(idx, 1);
+          Store.save();
+          UI.toast('Riwayat pendidikan dihapus.', 'success');
+          Router.render();
+        });
+      },
+
+      /* Pengalaman CRUD */
+      addExperience(e) {
+        e.preventDefault();
+        if (!Security.requireAuth()) return;
+        if (!Array.isArray(Store.profile.experience)) Store.profile.experience = [];
+        Store.profile.experience.unshift({
+          period: document.getElementById('exp-period').value.trim(),
+          title: document.getElementById('exp-title').value.trim(),
+          place: document.getElementById('exp-place').value.trim(),
+          note: document.getElementById('exp-note').value.trim()
+        });
+        Store.save();
+        Store.logActivity('Riwayat pengalaman baru ditambahkan.');
+        UI.toast('Riwayat pengalaman berhasil ditambahkan!', 'success');
+        Router.render();
+      },
+
+      openEditExperienceModal(idx) {
+        if (!Security.requireAuth()) return;
+        const ex = (Store.profile.experience || [])[idx];
+        if (!ex) return;
+        UI.openModal('Edit Riwayat Pengalaman', `
+          <form onsubmit="Admin.saveEditExperience(event, ${idx})" class="space-y-3 text-xs">
+            <div>
+              <label class="block font-semibold mb-1">Periode / Tahun</label>
+              <input id="ex-edit-period" required value="${Security.escapeHTML(ex.period)}" class="w-full px-3.5 py-2.5 rounded-xl border dark:bg-navy-950 dark:border-navy-700" />
+            </div>
+            <div>
+              <label class="block font-semibold mb-1">Jabatan / Peran</label>
+              <input id="ex-edit-title" required value="${Security.escapeHTML(ex.title)}" class="w-full px-3.5 py-2.5 rounded-xl border dark:bg-navy-950 dark:border-navy-700" />
+            </div>
+            <div>
+              <label class="block font-semibold mb-1">Nama Instansi / Sekolah</label>
+              <input id="ex-edit-place" required value="${Security.escapeHTML(ex.place)}" class="w-full px-3.5 py-2.5 rounded-xl border dark:bg-navy-950 dark:border-navy-700" />
+            </div>
+            <div>
+              <label class="block font-semibold mb-1">Deskripsi Tugas / Pencapaian (opsional)</label>
+              <input id="ex-edit-note" value="${Security.escapeHTML(ex.note || '')}" class="w-full px-3.5 py-2.5 rounded-xl border dark:bg-navy-950 dark:border-navy-700" />
+            </div>
+            <button type="submit" class="w-full py-2.5 rounded-xl bg-navy-900 dark:bg-tech-600 text-white font-bold">Simpan Perubahan Pengalaman</button>
+          </form>
+        `, 'max-w-lg');
+      },
+
+      saveEditExperience(e, idx) {
+        e.preventDefault();
+        if (!Security.requireAuth()) return;
+        const ex = (Store.profile.experience || [])[idx];
+        if (!ex) return;
+        ex.period = document.getElementById('ex-edit-period').value.trim();
+        ex.title = document.getElementById('ex-edit-title').value.trim();
+        ex.place = document.getElementById('ex-edit-place').value.trim();
+        ex.note = document.getElementById('ex-edit-note').value.trim();
+        Store.save();
+        UI.closeModal();
+        UI.toast('Riwayat pengalaman diperbarui!', 'success');
+        Router.render();
+      },
+
+      moveExperience(idx, dir) {
+        if (!Security.requireAuth()) return;
+        const arr = Store.profile.experience || [];
+        const swap = idx + dir;
+        if (swap < 0 || swap >= arr.length) return;
+        [arr[idx], arr[swap]] = [arr[swap], arr[idx]];
+        Store.save();
+        Router.render();
+      },
+
+      deleteExperience(idx) {
+        if (!Security.requireAuth()) return;
+        UI.confirm('Hapus Pengalaman', 'Riwayat pengalaman ini akan dihapus permanen. Lanjutkan?', () => {
+          Store.profile.experience.splice(idx, 1);
+          Store.save();
+          UI.toast('Riwayat pengalaman dihapus.', 'success');
+          Router.render();
+        });
+      },
+
+      /* Keahlian / Skills CRUD */
+      addSkill(e) {
+        e.preventDefault();
+        if (!Security.requireAuth()) return;
+        if (!Array.isArray(Store.profile.skills)) Store.profile.skills = [];
+        const name = document.getElementById('sk-name').value.trim();
+        const level = Math.max(1, Math.min(100, parseInt(document.getElementById('sk-level').value, 10) || 85));
+        Store.profile.skills.push({ name, level });
+        Store.save();
+        Store.logActivity('Keahlian baru ditambahkan: ' + name);
+        UI.toast('Keahlian berhasil ditambahkan!', 'success');
+        Router.render();
+      },
+
+      openEditSkillModal(idx) {
+        if (!Security.requireAuth()) return;
+        const sk = (Store.profile.skills || [])[idx];
+        if (!sk) return;
+        UI.openModal('Edit Keahlian', `
+          <form onsubmit="Admin.saveEditSkill(event, ${idx})" class="space-y-3 text-xs">
+            <div>
+              <label class="block font-semibold mb-1">Nama Keahlian</label>
+              <input id="sk-edit-name" required value="${Security.escapeHTML(sk.name)}" class="w-full px-3.5 py-2.5 rounded-xl border dark:bg-navy-950 dark:border-navy-700" />
+            </div>
+            <div>
+              <label class="block font-semibold mb-1">Tingkat Penguasaan (1 - 100%)</label>
+              <input id="sk-edit-level" type="number" min="1" max="100" required value="${sk.level}" class="w-full px-3.5 py-2.5 rounded-xl border dark:bg-navy-950 dark:border-navy-700" />
+            </div>
+            <button type="submit" class="w-full py-2.5 rounded-xl bg-navy-900 dark:bg-tech-600 text-white font-bold">Simpan Perubahan Keahlian</button>
+          </form>
+        `, 'max-w-md');
+      },
+
+      saveEditSkill(e, idx) {
+        e.preventDefault();
+        if (!Security.requireAuth()) return;
+        const sk = (Store.profile.skills || [])[idx];
+        if (!sk) return;
+        sk.name = document.getElementById('sk-edit-name').value.trim();
+        sk.level = Math.max(1, Math.min(100, parseInt(document.getElementById('sk-edit-level').value, 10) || 85));
+        Store.save();
+        UI.closeModal();
+        UI.toast('Keahlian berhasil diperbarui!', 'success');
+        Router.render();
+      },
+
+      moveSkill(idx, dir) {
+        if (!Security.requireAuth()) return;
+        const arr = Store.profile.skills || [];
+        const swap = idx + dir;
+        if (swap < 0 || swap >= arr.length) return;
+        [arr[idx], arr[swap]] = [arr[swap], arr[idx]];
+        Store.save();
+        Router.render();
+      },
+
+      deleteSkill(idx) {
+        if (!Security.requireAuth()) return;
+        UI.confirm('Hapus Keahlian', 'Keahlian ini akan dihapus permanen. Lanjutkan?', () => {
+          Store.profile.skills.splice(idx, 1);
+          Store.save();
+          UI.toast('Keahlian dihapus.', 'success');
+          Router.render();
+        });
+      },
+
+      /* Sertifikasi & Prestasi CRUD */
+      addCertOrAch(e, field) {
+        e.preventDefault();
+        if (!Security.requireAuth()) return;
+        if (!Array.isArray(Store.profile[field])) Store.profile[field] = [];
+        const inp = document.getElementById('inp-' + field);
+        const val = inp ? inp.value.trim() : '';
+        if (!val) return;
+        Store.profile[field].unshift(val);
+        Store.save();
+        Store.logActivity(`${field === 'certifications' ? 'Sertifikasi' : 'Prestasi'} baru ditambahkan.`);
+        UI.toast(`${field === 'certifications' ? 'Sertifikasi' : 'Prestasi'} berhasil ditambahkan!`, 'success');
+        Router.render();
+      },
+
+      openEditCertOrAchModal(field, idx) {
+        if (!Security.requireAuth()) return;
+        const val = (Store.profile[field] || [])[idx];
+        if (val === undefined) return;
+        const label = field === 'certifications' ? 'Sertifikasi' : 'Prestasi & Penghargaan';
+        UI.openModal('Edit ' + label, `
+          <form onsubmit="Admin.saveEditCertOrAch(event, '${field}', ${idx})" class="space-y-3 text-xs">
+            <div>
+              <label class="block font-semibold mb-1">Isi ${label}</label>
+              <textarea id="ca-edit-val" rows="3" required class="w-full px-3.5 py-2.5 rounded-xl border dark:bg-navy-950 dark:border-navy-700">${Security.escapeHTML(val)}</textarea>
+            </div>
+            <button type="submit" class="w-full py-2.5 rounded-xl bg-navy-900 dark:bg-tech-600 text-white font-bold">Simpan Perubahan</button>
+          </form>
+        `, 'max-w-md');
+      },
+
+      saveEditCertOrAch(e, field, idx) {
+        e.preventDefault();
+        if (!Security.requireAuth()) return;
+        const val = document.getElementById('ca-edit-val').value.trim();
+        if (!val) return;
+        Store.profile[field][idx] = val;
+        Store.save();
+        UI.closeModal();
+        UI.toast('Data berhasil diperbarui!', 'success');
+        Router.render();
+      },
+
+      deleteCertOrAch(field, idx) {
+        if (!Security.requireAuth()) return;
+        const label = field === 'certifications' ? 'Sertifikasi' : 'Prestasi';
+        UI.confirm('Hapus ' + label, `${label} ini akan dihapus permanen. Lanjutkan?`, () => {
+          Store.profile[field].splice(idx, 1);
+          Store.save();
+          UI.toast(`${label} dihapus.`, 'success');
+          Router.render();
+        });
+      },
+
+      async saveCredentials(e) {
+        e.preventDefault();
+        const newUser = document.getElementById('cred-user').value;
+        const curPass = document.getElementById('cred-cur').value;
+        const newPass = document.getElementById('cred-new').value;
+        const confPass = document.getElementById('cred-conf').value;
+
+        if (newPass && newPass !== confPass) {
+          UI.toast('Konfirmasi password baru tidak cocok.', 'error');
+          return;
+        }
+        const res = await Security.updateCredentials(curPass, newUser, newPass);
+        if (res.ok) {
+          UI.toast('Username & Password Admin berhasil diperbarui!', 'success');
+          e.target.reset();
+          document.getElementById('cred-user').value = Store.auth.username;
+        } else {
+          UI.toast(res.error || 'Gagal memperbarui kredensial.', 'error');
+        }
+      },
+
+      /* ---- Contact Handlers ---- */
+      saveContact(e) {
+        e.preventDefault();
+        if (!Security.requireAuth()) return;
+        Store.contact.badge = document.getElementById('ct-cfg-badge').value.trim();
+        Store.contact.heading = document.getElementById('ct-cfg-heading').value.trim();
+        Store.contact.description = document.getElementById('ct-cfg-desc').value.trim();
+        Store.contact.email = document.getElementById('ct-cfg-email').value.trim();
+        Store.contact.institution = document.getElementById('ct-cfg-inst').value.trim();
+        Store.contact.location = document.getElementById('ct-cfg-loc').value.trim();
+        Store.contact.hours = document.getElementById('ct-cfg-hours').value.trim();
+        Store.contact.whatsapp = document.getElementById('ct-cfg-wa').value.trim();
+        Store.contact.whatsappLabel = document.getElementById('ct-cfg-walabel').value.trim();
+        Store.contact.formTitle = document.getElementById('ct-cfg-formtitle').value.trim();
+        Store.contact.showForm = document.getElementById('ct-cfg-showform').checked;
+        Store.save();
+        Store.logActivity('Isi halaman Contact diperbarui.');
+        UI.toast('Pengaturan halaman Contact berhasil disimpan!', 'success');
+      },
+
+      addContactSocial(e) {
+        e.preventDefault();
+        if (!Security.requireAuth()) return;
+        if (!Array.isArray(Store.contact.socials)) Store.contact.socials = [];
+        const label = document.getElementById('soc-label').value.trim();
+        const url = document.getElementById('soc-url').value.trim();
+        const low = label.toLowerCase();
+        let icon = 'globe';
+        if (low.includes('youtube')) icon = 'youtube';
+        else if (low.includes('instagram')) icon = 'instagram';
+        else if (low.includes('linkedin')) icon = 'linkedin';
+        else if (low.includes('github')) icon = 'github';
+        else if (low.includes('facebook')) icon = 'facebook';
+        else if (low.includes('twitter') || low.includes('x')) icon = 'twitter';
+
+        Store.contact.socials.push({ id: 'soc-' + Date.now(), label, url, icon });
+        Store.save();
+        UI.toast('Tautan media sosial ditambahkan.', 'success');
+        Router.render();
+      },
+
+      deleteContactSocial(id) {
+        if (!Security.requireAuth()) return;
+        Store.contact.socials = (Store.contact.socials || []).filter(s => s.id !== id);
+        Store.save();
+        UI.toast('Tautan media sosial dihapus.', 'success');
+        Router.render();
+      },
+
+      deleteMessage(id) {
+        if (!Security.requireAuth()) return;
+        Store.data.messages = Store.messages.filter(m => m.id !== id);
+        Store.save();
+        UI.toast('Pesan dihapus.', 'success');
+        Router.render();
+      },
+
+      /* ---- Blog Handlers ---- */
+      onCoverUrlInput(val) {
+        Pages.state.tempArticleCover = val.trim();
+        const img = document.getElementById('art-cover-preview');
+        if (img && val.trim()) {
+          img.src = Security.sanitizeImageUrl(val.trim());
+          img.classList.remove('hidden');
+        }
+      },
+
+      async uploadArticleCover(input) {
+        if (!Security.requireAuth()) return;
+        try {
+          const dataUrl = await UI.readImageFile(input.files[0], 3);
+          Pages.state.tempArticleCover = dataUrl;
+          const img = document.getElementById('art-cover-preview');
+          if (img) {
+            img.src = dataUrl;
+            img.classList.remove('hidden');
+          }
+          UI.toast('Gambar sampul artikel berhasil diunggah!', 'success');
+        } catch (err) {
+          UI.toast(String(err), 'error');
+        }
+        input.value = '';
+      },
+
+      toggleInlineYouTubeBar() {
+        const bar = document.getElementById('art-yt-bar');
+        if (bar) {
+          bar.classList.toggle('hidden');
+          if (!bar.classList.contains('hidden')) {
+            document.getElementById('art-yt-url')?.focus();
+          }
+        }
+      },
+
+      insertInlineYouTube() {
+        const urlEl = document.getElementById('art-yt-url');
+        const capEl = document.getElementById('art-yt-cap');
+        const rawUrl = urlEl ? urlEl.value.trim() : '';
+        const cap = capEl ? capEl.value.trim() : '';
+
+        if (!rawUrl || !Security.parseYouTube(rawUrl)) {
+          UI.toast('Masukkan link video YouTube yang valid (mis. https://youtu.be/...).', 'error');
+          return;
+        }
+        const ta = document.getElementById('art-content');
+        if (ta) {
+          const snippet = `\n[[YT:${rawUrl}${cap ? '|' + cap : ''}]]\n`;
+          const pos = ta.selectionStart || ta.value.length;
+          ta.value = ta.value.slice(0, pos) + snippet + ta.value.slice(pos);
+        }
+        if (urlEl) urlEl.value = '';
+        if (capEl) capEl.value = '';
+        document.getElementById('art-yt-bar')?.classList.add('hidden');
+        UI.toast('Video YouTube berhasil disisipkan ke isi artikel!', 'success');
+      },
+
+      async insertInlineArticleImage(input) {
+        if (!Security.requireAuth()) return;
+        try {
+          const dataUrl = await UI.readImageFile(input.files[0], 3);
+          const key = 'img_' + Date.now();
+          Pages.state.tempArticleImages[key] = dataUrl;
+          const ta = document.getElementById('art-content');
+          if (ta) {
+            const snippet = `\n[[IMG:${key}|Keterangan gambar]]\n`;
+            const pos = ta.selectionStart || ta.value.length;
+            ta.value = ta.value.slice(0, pos) + snippet + ta.value.slice(pos);
+          }
+          UI.toast('Gambar berhasil disisipkan ke dalam isi artikel!', 'success');
+        } catch (err) {
+          UI.toast(String(err), 'error');
+        }
+        input.value = '';
+      },
+
+      startEditArticle(id) {
+        const a = Store.articles.find(x => x.id === id);
+        if (!a) return;
+        Pages.state.editingArticleId = id;
+        Pages.state.tempArticleCover = a.cover || '';
+        Pages.state.tempArticleImages = { ...(a.images || {}) };
+        Router.render();
+      },
+
+      cancelEditArticle() {
+        Pages.state.editingArticleId = null;
+        Pages.state.tempArticleCover = '';
+        Pages.state.tempArticleImages = {};
+        Router.render();
+      },
+
+      saveArticle(e) {
+        e.preventDefault();
+        if (!Security.requireAuth()) return;
+        const title = document.getElementById('art-title').value.trim();
+        const category = document.getElementById('art-cat').value.trim() || 'Umum';
+        const excerpt = document.getElementById('art-excerpt').value.trim();
+        const content = document.getElementById('art-content').value.trim();
+        const tags = document.getElementById('art-tags').value.split(',').map(s => s.trim()).filter(Boolean);
+        const status = document.getElementById('art-status').value;
+        const urlInput = document.getElementById('art-cover-url').value.trim();
+        const cover = Pages.state.tempArticleCover || urlInput || 'https://placehold.co/800x400/102a43/38bdf8?text=' + encodeURIComponent(title.slice(0, 20));
+
+        if (Pages.state.editingArticleId) {
+          const idx = Store.articles.findIndex(x => x.id === Pages.state.editingArticleId);
+          if (idx !== -1) {
+            Store.articles[idx] = {
+              ...Store.articles[idx],
+              title, category, excerpt, content, tags, status, cover,
+              images: { ...Pages.state.tempArticleImages }
+            };
+          }
+          Store.logActivity('Artikel blog diperbarui: ' + title);
+          UI.toast('Perubahan artikel berhasil disimpan!', 'success');
+        } else {
+          Store.articles.unshift({
+            id: 'art-' + Date.now(),
+            title, category, tags, status,
+            date: new Date().toISOString().slice(0, 10),
+            views: 1,
+            cover,
+            images: { ...Pages.state.tempArticleImages },
+            excerpt,
+            content
+          });
+          Store.logActivity('Artikel blog baru diterbitkan: ' + title);
+          UI.toast('Artikel berhasil disimpan!', 'success');
+        }
+
+        Pages.state.editingArticleId = null;
+        Pages.state.tempArticleCover = '';
+        Pages.state.tempArticleImages = {};
+        Store.save();
+        Router.render();
+      },
+
+      deleteArticle(id) {
+        if (!Security.requireAuth()) return;
+        UI.confirm('Hapus Artikel', 'Artikel ini akan dihapus permanen. Lanjutkan?', () => {
+          Store.data.articles = Store.articles.filter(x => x.id !== id);
+          Store.save();
+          Router.render();
+          UI.toast('Artikel dihapus.', 'success');
+        });
+      },
+
+      /* ---- Portfolio & Projects Handlers ---- */
+      addPortfolio(e) {
+        e.preventDefault();
+        if (!Security.requireAuth()) return;
+        const title = document.getElementById('pf-title').value.trim();
+        const url = document.getElementById('pf-url').value.trim() || '#';
+        const yt = Security.parseYouTube(url);
+        const thumbInput = document.getElementById('pf-thumb').value.trim();
+        const thumb = thumbInput || (yt ? yt.thumbnailUrl : ('https://placehold.co/640x400/102a43/38bdf8?text=' + encodeURIComponent(title.slice(0, 18))));
+
+        Store.portfolio.unshift({
+          id: 'pf-' + Date.now(),
+          title,
+          category: document.getElementById('pf-cat').value.trim(),
+          date: new Date().toISOString().slice(0, 10),
+          tech: document.getElementById('pf-tech').value.split(',').map(s => s.trim()).filter(Boolean),
+          thumb,
+          desc: document.getElementById('pf-desc').value.trim(),
+          url
+        });
+        Store.save();
+        Store.logActivity('Proyek ditambahkan: ' + title);
+        UI.toast('Proyek berhasil ditambahkan!', 'success');
+        Router.render();
+      },
+
+      deletePortfolio(id) {
+        if (!Security.requireAuth()) return;
+        UI.confirm('Hapus Proyek', 'Item proyek ini akan dihapus. Lanjutkan?', () => {
+          Store.data.portfolio = Store.portfolio.filter(x => x.id !== id);
+          Store.save();
+          Router.render();
+          UI.toast('Proyek dihapus.', 'success');
+        });
+      },
+
+      addProject(e) {
+        e.preventDefault();
+        if (!Security.requireAuth()) return;
+        const name = document.getElementById('pr-name').value.trim();
+        Store.projects.unshift({
+          id: 'prj-' + Date.now(),
+          name,
+          status: document.getElementById('pr-status').value,
+          progress: Math.min(100, Math.max(0, parseInt(document.getElementById('pr-prog').value, 10) || 0)),
+          startDate: new Date().toISOString().slice(0, 10),
+          targetDate: document.getElementById('pr-target').value || '2026-12-31',
+          notes: document.getElementById('pr-notes').value.trim() || 'Dalam pengembangan.',
+          desc: document.getElementById('pr-desc').value.trim(),
+          demoUrl: document.getElementById('pr-demo')?.value.trim() || '#',
+          docUrl: document.getElementById('pr-doc')?.value.trim() || '#'
+        });
+        Store.save();
+        Store.logActivity('Portofolio ditambahkan: ' + name);
+        UI.toast('Portofolio berhasil ditambahkan!', 'success');
+        Router.render();
+      },
+
+      deleteProject(id) {
+        if (!Security.requireAuth()) return;
+        UI.confirm('Hapus Portofolio', 'Item portofolio ini akan dihapus permanen. Lanjutkan?', () => {
+          Store.data.projects = Store.projects.filter(x => x.id !== id);
+          Store.save();
+          Router.render();
+          UI.toast('Portofolio dihapus.', 'success');
+        });
+      },
+
+      addFeatureForm(e) {
+        e.preventDefault();
+        FeatureManager.addFeature({
+          name: document.getElementById('ft-name').value.trim(),
+          icon: document.getElementById('ft-icon').value.trim() || 'sparkles',
+          category: document.getElementById('ft-cat').value.trim() || 'Custom',
+          desc: document.getElementById('ft-desc').value.trim(),
+          showOnHome: document.getElementById('ft-home').checked,
+          customContent: document.getElementById('ft-content').value.trim()
+        });
+        UI.toast('Modul fitur baru berhasil didaftarkan!', 'success');
+      },
+
+      /* ---- My Tools CRUD Handlers ---- */
+      toggleToolFormFields(type) {
+        const urlEl = document.getElementById('tl-url');
+        const contentEl = document.getElementById('tl-content');
+        if (urlEl) urlEl.classList.toggle('hidden', type === 'note');
+        if (contentEl) contentEl.classList.toggle('hidden', type !== 'note');
+      },
+
+      addToolItem(e) {
+        e.preventDefault();
+        if (!Security.requireAuth()) return;
+        const name = document.getElementById('tl-name').value.trim();
+        const url = document.getElementById('tl-url').value.trim();
+        const isYt = Boolean(Security.parseYouTube(url));
+        const icon = document.getElementById('tl-icon').value.trim() || (isYt ? 'youtube' : 'wrench');
+        const type = document.getElementById('tl-type').value;
+        const desc = document.getElementById('tl-desc').value.trim();
+        const btnLabel = document.getElementById('tl-btn').value.trim() || (isYt ? 'Putar Video' : 'Buka Tool');
+        const content = document.getElementById('tl-content').value.trim();
+
+        if ((type === 'link' || type === 'embed') && !url) {
+          UI.toast('Masukkan URL tujuan untuk tool bertipe Link atau Embed.', 'error');
+          return;
+        }
+
+        const maxOrder = Store.toolsList.reduce((m, t) => Math.max(m, t.order || 0), 0);
+        Store.toolsList.push({
+          id: 'tool-' + Date.now(),
+          name,
+          desc,
+          icon,
+          type,
+          url: url || '#',
+          content,
+          btnLabel,
+          active: true,
+          order: maxOrder + 1
+        });
+        Store.save();
+        Store.logActivity('Perangkat My Tools ditambahkan: ' + name);
+        UI.toast('Perangkat berhasil ditambahkan ke My Tools!', 'success');
+        Router.render();
+      },
+
+      openEditToolModal(id) {
+        if (!Security.requireAuth()) return;
+        const t = Store.toolsList.find(x => x.id === id);
+        if (!t) return;
+        const isBuiltin = t.type === 'builtin';
+        UI.openModal('Edit Perangkat My Tools', `
+          <form onsubmit="Admin.saveEditTool(event, '${Security.escapeHTML(t.id)}')" class="space-y-3 text-xs">
+            <div>
+              <label class="block font-semibold mb-1">Nama Perangkat / Tool</label>
+              <input id="tl-edit-name" required value="${Security.escapeHTML(t.name)}" class="w-full px-3.5 py-2.5 rounded-xl border dark:bg-navy-950 dark:border-navy-700" />
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label class="block font-semibold mb-1">Ikon Lucide</label>
+                <input id="tl-edit-icon" value="${Security.escapeHTML(t.icon || 'wrench')}" class="w-full px-3.5 py-2.5 rounded-xl border dark:bg-navy-950 dark:border-navy-700" />
+              </div>
+              <div>
+                <label class="block font-semibold mb-1">Label Tombol</label>
+                <input id="tl-edit-btn" value="${Security.escapeHTML(t.btnLabel || 'Buka Tool')}" class="w-full px-3.5 py-2.5 rounded-xl border dark:bg-navy-950 dark:border-navy-700" />
+              </div>
+            </div>
+            <div>
+              <label class="block font-semibold mb-1">Deskripsi Singkat</label>
+              <textarea id="tl-edit-desc" rows="2" required class="w-full px-3.5 py-2.5 rounded-xl border dark:bg-navy-950 dark:border-navy-700">${Security.escapeHTML(t.desc)}</textarea>
+            </div>
+            ${!isBuiltin ? `
+              <div>
+                <label class="block font-semibold mb-1">Tipe Perangkat</label>
+                <select id="tl-edit-type" class="w-full px-3.5 py-2.5 rounded-xl border dark:bg-navy-950 dark:border-navy-700">
+                  <option value="link" ${t.type === 'link' ? 'selected' : ''}>Buka Link Eksternal / YouTube / Drive</option>
+                  <option value="embed" ${t.type === 'embed' ? 'selected' : ''}>Embed Simulasi / YouTube di Modal</option>
+                  <option value="note" ${t.type === 'note' ? 'selected' : ''}>Panduan / Rumus / Catatan Interaktif</option>
+                </select>
+              </div>
+              <div>
+                <label class="block font-semibold mb-1">URL Tujuan (opsional untuk tipe Catatan)</label>
+                <input id="tl-edit-url" value="${Security.escapeHTML(t.url && t.url !== '#' ? t.url : '')}" placeholder="https://youtu.be/... atau https://..." class="w-full px-3.5 py-2.5 rounded-xl border dark:bg-navy-950 dark:border-navy-700" />
+              </div>
+              <div>
+                <label class="block font-semibold mb-1">Isi Catatan / Rumus / Petunjuk</label>
+                <textarea id="tl-edit-content" rows="3" class="w-full px-3.5 py-2.5 rounded-xl border dark:bg-navy-950 dark:border-navy-700">${Security.escapeHTML(t.content || '')}</textarea>
+              </div>
+            ` : ''}
+            <button type="submit" class="w-full py-2.5 rounded-xl bg-navy-900 dark:bg-tech-600 text-white font-bold">Simpan Perubahan Tool</button>
+          </form>
+        `, 'max-w-lg');
+      },
+
+      saveEditTool(e, id) {
+        e.preventDefault();
+        if (!Security.requireAuth()) return;
+        const t = Store.toolsList.find(x => x.id === id);
+        if (!t) return;
+        t.name = document.getElementById('tl-edit-name').value.trim();
+        t.icon = document.getElementById('tl-edit-icon').value.trim() || 'wrench';
+        t.btnLabel = document.getElementById('tl-edit-btn').value.trim() || 'Buka Tool';
+        t.desc = document.getElementById('tl-edit-desc').value.trim();
+        if (t.type !== 'builtin') {
+          t.type = document.getElementById('tl-edit-type').value;
+          t.url = document.getElementById('tl-edit-url').value.trim() || '#';
+          t.content = document.getElementById('tl-edit-content').value.trim();
+        }
+        Store.save();
+        UI.closeModal();
+        UI.toast('Perangkat My Tools berhasil diperbarui!', 'success');
+        Router.render();
+      },
+
+      toggleToolActive(id) {
+        if (!Security.requireAuth()) return;
+        const t = Store.toolsList.find(x => x.id === id);
+        if (!t) return;
+        t.active = t.active === false ? true : false;
+        Store.save();
+        UI.toast(`${t.name} sekarang ${t.active ? 'ditampilkan' : 'disembunyikan'} di My Tools.`, 'info');
+        Router.render();
+      },
+
+      moveToolItem(id, dir) {
+        if (!Security.requireAuth()) return;
+        const sorted = [...Store.toolsList].sort((a, b) => (a.order || 99) - (b.order || 99));
+        const idx = sorted.findIndex(x => x.id === id);
+        const swap = idx + dir;
+        if (idx < 0 || swap < 0 || swap >= sorted.length) return;
+        const tmp = sorted[idx].order;
+        sorted[idx].order = sorted[swap].order;
+        sorted[swap].order = tmp;
+        Store.save();
+        Router.render();
+      },
+
+      deleteToolItem(id) {
+        if (!Security.requireAuth()) return;
+        const t = Store.toolsList.find(x => x.id === id);
+        if (!t) return;
+        UI.confirm('Hapus Perangkat My Tools', `Perangkat "${t.name}" akan dihapus dari My Tools. Lanjutkan?`, () => {
+          Store.data.toolsList = Store.toolsList.filter(x => x.id !== id);
+          Store.save();
+          UI.toast('Perangkat dihapus dari My Tools.', 'success');
+          Router.render();
+        });
+      },
+
+      restoreDefaultTools() {
+        if (!Security.requireAuth()) return;
+        let restored = 0;
+        DefaultData.toolsList.forEach(defTool => {
+          if (!Store.toolsList.some(x => x.id === defTool.id)) {
+            Store.toolsList.push(JSON.parse(JSON.stringify(defTool)));
+            restored++;
+          }
+        });
+        if (restored > 0) {
+          Store.save();
+          UI.toast(`${restored} perangkat bawaan berhasil dipulihkan!`, 'success');
+          Router.render();
+        } else {
+          UI.toast('Semua perangkat bawaan sudah tersedia.', 'info');
+        }
+      },
+
+      /* ---- Footer Handlers ---- */
+      saveFooterTitle(key) {
+        if (!Security.requireAuth()) return;
+        const val = document.getElementById('ft-title-' + key).value.trim();
+        if (!val) return;
+        if (key === 'quick') Store.footer.quickTitle = val;
+        else Store.footer.ecoTitle = val;
+        Store.save();
+        UI.renderFooter();
+        UI.toast('Judul kolom footer berhasil disimpan!', 'success');
+      },
+
+      addFooterLink(e, key) {
+        e.preventDefault();
+        if (!Security.requireAuth()) return;
+        const label = document.getElementById('fl-label-' + key).value.trim();
+        const type = document.getElementById('fl-type-' + key).value;
+        const target = document.getElementById('fl-target-' + key).value.trim();
+        if (!label || !target) return;
+        const arr = key === 'quick' ? Store.footer.quickLinks : Store.footer.ecoLinks;
+        arr.push({
+          id: 'fl-' + Date.now(),
+          label,
+          type,
+          target,
+          icon: Security.parseYouTube(target) ? 'youtube' : (type === 'url' ? 'external-link' : type === 'action' ? 'search' : 'chevron-right')
+        });
+        Store.save();
+        UI.renderFooter();
+        Router.render();
+        UI.toast('Tautan footer berhasil ditambahkan!', 'success');
+      },
+
+      moveFooterLink(key, idx, dir) {
+        if (!Security.requireAuth()) return;
+        const arr = key === 'quick' ? Store.footer.quickLinks : Store.footer.ecoLinks;
+        const swap = idx + dir;
+        if (swap < 0 || swap >= arr.length) return;
+        [arr[idx], arr[swap]] = [arr[swap], arr[idx]];
+        Store.save();
+        UI.renderFooter();
+        Router.render();
+      },
+
+      deleteFooterLink(key, idx) {
+        if (!Security.requireAuth()) return;
+        const arr = key === 'quick' ? Store.footer.quickLinks : Store.footer.ecoLinks;
+        arr.splice(idx, 1);
+        Store.save();
+        UI.renderFooter();
+        Router.render();
+        UI.toast('Tautan footer dihapus.', 'success');
+      },
+
+      /* ---- Theme, Font & Background Handlers ---- */
+      applyFontPreset(idx) {
+        if (!Security.requireAuth()) return;
+        const fp = ThemeManager.fontPresets[idx];
+        if (!fp) return;
+        Store.themeConfig.fontDisplay = fp.display;
+        Store.themeConfig.fontBody = fp.body;
+        Store.themeConfig.fontMono = fp.mono;
+        Store.save();
+        Store.logActivity('Jenis font diubah ke preset: ' + fp.name);
+        ThemeManager.applyAll();
+        Router.render();
+        UI.toast('Jenis font "' + fp.name + '" berhasil diterapkan!', 'success');
+      },
+
+      previewFontSelection() {
+        const d = document.getElementById('th-font-display')?.value || 'Plus Jakarta Sans';
+        const b = document.getElementById('th-font-body')?.value || 'Inter';
+        const m = document.getElementById('th-font-mono')?.value || 'JetBrains Mono';
+        const prevTitle = document.getElementById('fp-prev-title');
+        const prevBody = document.getElementById('fp-prev-body');
+        const prevMono = document.getElementById('fp-prev-mono');
+        if (prevTitle) prevTitle.style.fontFamily = `'${d}', sans-serif`;
+        if (prevBody) prevBody.style.fontFamily = `'${b}', sans-serif`;
+        if (prevMono) prevMono.style.fontFamily = `'${m}', monospace`;
+      },
+
+      saveCustomFonts(e) {
+        e.preventDefault();
+        if (!Security.requireAuth()) return;
+        const d = document.getElementById('th-font-display').value;
+        const b = document.getElementById('th-font-body').value;
+        const m = document.getElementById('th-font-mono').value;
+        Store.themeConfig.fontDisplay = d;
+        Store.themeConfig.fontBody = b;
+        Store.themeConfig.fontMono = m;
+        Store.save();
+        Store.logActivity(`Font kustom diterapkan (Judul: ${d}, Teks: ${b}).`);
+        ThemeManager.applyAll();
+        Router.render();
+        UI.toast('Kombinasi jenis font berhasil diterapkan!', 'success');
+      },
+
+      applyColorPreset(idx) {
+        if (!Security.requireAuth()) return;
+        const pr = ThemeManager.colorPresets[idx];
+        if (!pr) return;
+        Store.themeConfig.primary = pr.primary;
+        Store.themeConfig.tech = pr.tech;
+        Store.themeConfig.accent = pr.accent;
+        Store.save();
+        ThemeManager.applyAll();
+        Router.render();
+        UI.toast('Palet warna "' + pr.name + '" diterapkan!', 'success');
+      },
+
+      saveCustomColors(e) {
+        e.preventDefault();
+        if (!Security.requireAuth()) return;
+        Store.themeConfig.primary = document.getElementById('th-primary').value;
+        Store.themeConfig.tech = document.getElementById('th-tech').value;
+        Store.themeConfig.accent = document.getElementById('th-accent').value;
+        Store.save();
+        ThemeManager.applyAll();
+        UI.toast('Kombinasi warna kustom berhasil diterapkan!', 'success');
+      },
+
+      setBgType(type) {
+        if (!Security.requireAuth()) return;
+        Store.themeConfig.bgType = type;
+        Store.save();
+        ThemeManager.applyAll();
+        Router.render();
+      },
+
+      applyBgPreset(idx) {
+        if (!Security.requireAuth()) return;
+        const bp = ThemeManager.bgPresets[idx];
+        if (!bp) return;
+        Store.themeConfig.bgType = 'gradient';
+        Store.themeConfig.bgGrad1 = bp.c1;
+        Store.themeConfig.bgGrad2 = bp.c2;
+        Store.themeConfig.bgGradAngle = bp.angle;
+        Store.save();
+        ThemeManager.applyAll();
+        Router.render();
+        UI.toast('Background "' + bp.name + '" diterapkan!', 'success');
+      },
+
+      saveBgSettings() {
+        if (!Security.requireAuth()) return;
+        const cfg = Store.themeConfig;
+        if (cfg.bgType === 'solid') {
+          cfg.bgSolid = document.getElementById('th-bg-solid').value;
+        } else if (cfg.bgType === 'gradient') {
+          cfg.bgGrad1 = document.getElementById('th-bg-g1').value;
+          cfg.bgGrad2 = document.getElementById('th-bg-g2').value;
+          cfg.bgGradAngle = parseInt(document.getElementById('th-bg-angle').value, 10) || 135;
+        } else if (cfg.bgType === 'image') {
+          const urlVal = document.getElementById('th-bg-img-url').value.trim();
+          if (urlVal) cfg.bgImage = urlVal;
+          cfg.bgOverlay = parseFloat(document.getElementById('th-bg-overlay').value);
+          cfg.bgBlur = parseInt(document.getElementById('th-bg-blur').value, 10) || 0;
+        }
+        Store.save();
+        ThemeManager.applyAll();
+        Router.render();
+        UI.toast('Background aplikasi berhasil disimpan!', 'success');
+      },
+
+      async uploadBgImage(input) {
+        if (!Security.requireAuth()) return;
+        try {
+          const dataUrl = await UI.readImageFile(input.files[0], 3);
+          Store.themeConfig.bgType = 'image';
+          Store.themeConfig.bgImage = dataUrl;
+          Store.save();
+          ThemeManager.applyAll();
+          Router.render();
+          UI.toast('Gambar background berhasil diunggah & diterapkan!', 'success');
+        } catch (err) {
+          UI.toast(String(err), 'error');
+        }
+        input.value = '';
+      },
+
+      resetTheme() {
+        if (!Security.requireAuth()) return;
+        Store.data.themeConfig = JSON.parse(JSON.stringify(DefaultData.themeConfig));
+        Store.save();
+        ThemeManager.applyAll();
+        Router.render();
+        UI.toast('Tema & background dikembalikan ke default.', 'info');
+      },
+
+      /* ---- Backup & Restore ---- */
+      exportBackup() {
+        if (!Security.requireAuth()) return;
+        const blob = new Blob([JSON.stringify(Store.data, null, 2)], { type: 'application/json' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `wawanphysics-backup-${new Date().toISOString().slice(0, 10)}.json`;
+        a.click();
+        URL.revokeObjectURL(url);
+        UI.toast('File backup JSON berhasil diunduh.', 'success');
+      },
+
+      importBackup(input) {
+        if (!Security.requireAuth()) return;
+        const file = input.files[0];
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = (ev) => {
+          try {
+            const parsed = JSON.parse(ev.target.result);
+            Store.data = Store.mergeDefaults(DefaultData, parsed);
+            Store.save();
+            ThemeManager.applyAll();
+            UI.renderFooter();
+            Router.renderNav();
+            Router.render();
+            UI.toast('Database berhasil dipulihkan dari backup!', 'success');
+          } catch (err) {
+            UI.toast('File JSON tidak valid.', 'error');
+          }
+        };
+        reader.readAsText(file);
+      }
+    };
+
+    /* -------------------------------------------------------------------------
+     * 10. CLIENT-SIDE ROUTER & CANVAS HERO ANIMATION
+     * ------------------------------------------------------------------------- */
+    const Router = {
+      current: 'home',
+
+      navigate(route) {
+        UI.closeNotifications();
+        document.getElementById('mobile-menu').classList.add('hidden');
+
+        if (route === 'blog') {
+          this.current = 'home';
+          this.renderNav();
+          this.render();
+          setTimeout(() => Pages.scrollToBlog(), 80);
+          return;
+        }
+        if (route === 'gallery') {
+          this.current = 'home';
+          this.renderNav();
+          this.render();
+          setTimeout(() => Pages.scrollToGallery(), 80);
+          return;
+        }
+
+        this.current = route || 'home';
+        this.renderNav();
+        this.render();
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      },
+
+      renderNav() {
+        const active = FeatureManager.getActiveNav();
+        const desk = document.getElementById('desktop-nav');
+        const mob = document.getElementById('mobile-menu');
+        if (!desk || !mob) return;
+
+        desk.innerHTML = active.map(f => {
+          const isCur = this.current === f.route;
+          return `
+            <button onclick="Router.navigate('${Security.escapeHTML(f.route)}')" class="px-3 py-2 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-all ${isCur ? 'bg-navy-900 dark:bg-tech-600 text-white shadow-sm' : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-navy-800/70'}">
+              <i data-lucide="${Security.escapeHTML(f.icon)}" class="w-3.5 h-3.5"></i>
+              <span>${Security.escapeHTML(f.name)}</span>
+            </button>
+          `;
+        }).join('');
+
+        mob.innerHTML = active.map(f => `
+          <button onclick="Router.navigate('${Security.escapeHTML(f.route)}')" class="w-full px-3.5 py-2.5 rounded-xl text-xs font-semibold flex items-center gap-2.5 ${this.current === f.route ? 'bg-navy-900 dark:bg-tech-600 text-white' : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-navy-800'}">
+            <i data-lucide="${Security.escapeHTML(f.icon)}" class="w-4 h-4"></i>
+            <span>${Security.escapeHTML(f.name)}</span>
+          </button>
+        `).join('');
+
+        lucide.createIcons();
+      },
+
+      render() {
+        const main = document.getElementById('app-main');
+        if (!main) return;
+        const r = this.current;
+
+        if (r === 'home') {
+          main.innerHTML = Pages.home();
+          this.initHeroCanvas();
+          this.initTyping();
+        } else if (r === 'about') {
+          main.innerHTML = Pages.about();
+        } else if (r === 'portfolio') {
+          main.innerHTML = Pages.portfolio();
+        } else if (r === 'projects') {
+          main.innerHTML = Pages.projects();
+        } else if (r === 'tools') {
+          main.innerHTML = Pages.tools();
+        } else if (r === 'contact') {
+          main.innerHTML = Pages.contact();
+        } else if (r === 'admin') {
+          main.innerHTML = Pages.admin();
+        } else {
+          const custom = Store.features.find(f => f.route === r && f.active);
+          main.innerHTML = custom ? Pages.customModule(custom) : Pages.home();
+        }
+        lucide.createIcons();
+      },
+
+      initTyping() {
+        const el = document.getElementById('hero-typing');
+        if (!el) return;
+        const phrases = [
+          'Fisika & Matematika Interaktif Abad ke-21',
+          'Simulasi Visual, Modul Ajar & Riset Pelajar',
+          'SMAIT Buahati Islamic School Mamuju'
+        ];
+        let pIdx = 0, cIdx = phrases[0].length, deleting = true;
+        if (this._typingTimer) clearInterval(this._typingTimer);
+        this._typingTimer = setInterval(() => {
+          const target = document.getElementById('hero-typing');
+          if (!target) { clearInterval(this._typingTimer); return; }
+          const word = phrases[pIdx];
+          if (!deleting) {
+            cIdx++;
+            target.textContent = word.slice(0, cIdx);
+            if (cIdx >= word.length) deleting = true;
+          } else {
+            cIdx--;
+            target.textContent = word.slice(0, Math.max(0, cIdx));
+            if (cIdx <= 0) {
+              deleting = false;
+              pIdx = (pIdx + 1) % phrases.length;
+            }
+          }
+        }, 90);
+      },
+
+      initHeroCanvas() {
+        const canvas = document.getElementById('hero-canvas');
+        if (!canvas) return;
+        const ctx = canvas.getContext('2d');
+        let w = canvas.width = canvas.offsetWidth;
+        let h = canvas.height = canvas.offsetHeight;
+        const particles = Array.from({ length: 28 }, () => ({
+          x: Math.random() * w,
+          y: Math.random() * h,
+          vx: (Math.random() - 0.5) * 0.5,
+          vy: (Math.random() - 0.5) * 0.5,
+          r: Math.random() * 2 + 1.2
+        }));
+
+        const draw = () => {
+          if (!document.getElementById('hero-canvas')) return;
+          ctx.clearRect(0, 0, w, h);
+          const techColor = Store.themeConfig.tech || '#0ea5e9';
+          particles.forEach((p, i) => {
+            p.x += p.vx; p.y += p.vy;
+            if (p.x < 0 || p.x > w) p.vx *= -1;
+            if (p.y < 0 || p.y > h) p.vy *= -1;
+            ctx.beginPath();
+            ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+            ctx.fillStyle = techColor;
+            ctx.globalAlpha = 0.55;
+            ctx.fill();
+            for (let j = i + 1; j < particles.length; j++) {
+              const q = particles[j];
+              const d = Math.hypot(p.x - q.x, p.y - q.y);
+              if (d < 110) {
+                ctx.beginPath();
+                ctx.moveTo(p.x, p.y);
+                ctx.lineTo(q.x, q.y);
+                ctx.strokeStyle = techColor;
+                ctx.globalAlpha = (1 - d / 110) * 0.22;
+                ctx.stroke();
+              }
+            }
+          });
+          requestAnimationFrame(draw);
+        };
+        draw();
+      }
+    };
+
+    /* -------------------------------------------------------------------------
+     * 11. APPLICATION BOOTSTRAP & GLOBAL CLICK-OUTSIDE HANDLERS
+     * ------------------------------------------------------------------------- */
+    document.addEventListener('DOMContentLoaded', async () => {
+      Store.init();
+      ThemeManager.init();
+      UI.renderNotifications();
+      UI.renderFooter();
+      Router.renderNav();
+      Router.render();
+
+      document.getElementById('year-now').textContent = new Date().getFullYear();
+
+      // Sinkronisasi otomatis dari Supabase Cloud saat website dibuka
+      if (SupabaseSync.isConfigured()) {
+        await SupabaseSync.pull(true);
+      }
+
+      // Auto-close Notification popover when clicking anywhere outside it
+      document.addEventListener('click', (e) => {
+        const wrapper = document.getElementById('notif-wrapper');
+        if (wrapper && !wrapper.contains(e.target)) {
+          UI.closeNotifications();
+        }
+      });
+
+      // Keyboard shortcuts (Escape & Alt+1..7)
+      document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') {
+          UI.closeNotifications();
+          CommandPalette.close();
+          UI.closeModal();
+          UI.resolveConfirm(false);
+        }
+        if (e.altKey && e.key >= '1' && e.key <= '7') {
+          const active = FeatureManager.getActiveNav();
+          const target = active[parseInt(e.key, 10) - 1];
+          if (target) {
+            e.preventDefault();
+            Router.navigate(target.route);
+          }
+        }
+      });
+
+      setTimeout(() => {
+        const loader = document.getElementById('app-loader');
+        if (loader) {
+          loader.style.opacity = '0';
+          setTimeout(() => loader.remove(), 500);
+        }
+      }, 350);
+    });
+  </script>
+</body>
+</html>
